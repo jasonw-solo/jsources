@@ -1,11 +1,11 @@
 {
-  "spider": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/huangguo-spider.js?v=1.0.0",
+  "spider": "",
   "sites": [
     {
       "key": "huangguo",
       "name": "黄果短剧",
       "type": 3,
-      "api": "csp_huangguo",
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/huangguo-spider.js?v=1.0.0",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,

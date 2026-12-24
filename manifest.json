@@ -40,7 +40,7 @@
     {
       "id": "kkav.source",
       "name": "KKAV",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "KKAV 短视频内容源（PC 模板站：首页分区、分类、搜索、详情与多线路播放）",
       "url": "kkav.js"
     },

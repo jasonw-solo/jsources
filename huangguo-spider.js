@@ -17,7 +17,7 @@
  *   客户端无法直出，因此不填 vod_pic，由客户端显示默认占位图。
  */
 
-var HG_VERSION = '1.0.0';
+var HG_VERSION = '1.0.1';
 // 与 plugins/huangguo 的 ENDPOINTS 一致的可达线路；rrnmegwguz 系列当前连不通，不放进探测链。
 var HG_HOSTS = [
   'https://thu.tsfvpxodxtk.cc',
@@ -28,9 +28,13 @@ var HG_HOSTS = [
 ];
 var HG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
-var HG_TIMEOUT = 20000;
+// Android 宿主的脚本执行有整体时间预算，串行试多个线路时单请求不能等太久，
+// 否则还没试到可用线路就被宿主掐断，界面表现为「分类暂无内容」。
+var HG_TIMEOUT = 8000;
 var HG_PAGE_SIZE = 20;
 var HG_CACHE_TTL = 300000;
+// 上次成功的线路优先，避免每次从第一条不可用线路开始等。
+var HG_HOST_HINT = '';
 
 var HG_MAIN = '黄果短剧';
 var HG_CACHE = {};
@@ -137,11 +141,19 @@ function hgReq(url, options) {
   return typeof raw === 'string' ? raw : '';
 }
 
-// 依次尝试各线路；只有 status=1 的响应才算命中，避免把错误页当内容。
+// 依次尝试各线路（上次成功的排在首位）；只有 status=1 的响应才算命中，避免把错误页当内容。
 function hgApi(path, init) {
   var lastMsg = '';
-  for (var i = 0; i < HG_HOSTS.length; i++) {
-    var body = hgReq(HG_HOSTS[i] + path, init);
+  var order = [];
+  var i;
+  for (i = 0; i < HG_HOSTS.length; i++) {
+    if (HG_HOST_HINT && HG_HOSTS[i] === HG_HOST_HINT) order.push(HG_HOSTS[i]);
+  }
+  for (i = 0; i < HG_HOSTS.length; i++) {
+    if (!HG_HOST_HINT || HG_HOSTS[i] !== HG_HOST_HINT) order.push(HG_HOSTS[i]);
+  }
+  for (i = 0; i < order.length; i++) {
+    var body = hgReq(order[i] + path, init);
     if (!body) continue;
     var obj = null;
     try {
@@ -150,7 +162,10 @@ function hgApi(path, init) {
       obj = null;
     }
     if (!obj) continue;
-    if (Number(obj.status) === 1) return obj.data || {};
+    if (Number(obj.status) === 1) {
+      HG_HOST_HINT = order[i];
+      return obj.data || {};
+    }
     lastMsg = hgText(obj.msg, 60) || lastMsg;
     if (/不存在|无效|不可播放|已下架|已下线/.test(lastMsg)) return null;
   }
@@ -205,11 +220,16 @@ function hgPageInfo(page, data, count) {
   return { pagecount: count >= HG_PAGE_SIZE ? page + 1 : page, total: undefined };
 }
 
+// 上游已下线的分类 route（/api/videos/category/{route} 回 status=0「分类不存在」），
+// 首页不再展示，避免点进去必然是空列表。上游若恢复，把对应 route 从这里删掉即可。
+var HG_HIDDEN_ROUTES = { 'ai-mogai': 1, 'ai-huanlian': 1 };
+
 function hgCategories() {
   var now = hgNow();
   if (HG_CATEGORIES && now - HG_CATEGORIES_AT < HG_CACHE_TTL) return HG_CATEGORIES;
   var data = hgApi('/api/site/categories/video');
   var list = [];
+  var visible = [];
   if (data && hgIsArray(data.items)) {
     for (var i = 0; i < data.items.length; i++) {
       var row = data.items[i];
@@ -217,8 +237,11 @@ function hgCategories() {
       var label = hgText(row && row.name, 30);
       if (!route || !label || !/^[a-z0-9-]+$/i.test(route)) continue;
       list.push({ type_id: 'c_' + route, type_name: label });
+      if (!HG_HIDDEN_ROUTES[route]) visible.push({ type_id: 'c_' + route, type_name: label });
     }
   }
+  // 全部被隐藏时保留原列表，避免上游改版后首页一个分类都没有。
+  if (visible.length) list = visible;
   HG_CATEGORIES = list;
   HG_CATEGORIES_AT = now;
   return list;

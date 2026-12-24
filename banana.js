@@ -1,10 +1,10 @@
 export const meta = {
   id: 'banana.short',
   name: '香蕉短剧',
-  version: '0.1.0',
+  version: '0.1.1',
   protocol: 1,
   kind: 'source',
-  description: '香蕉短剧公开接口内容源（首页推荐、搜索、详情与首集播放）。',
+  description: '香蕉短剧公开接口内容源（首页推荐、免费专区、搜索、详情与播放）。',
   author: 'local',
   mature: true,
   linkDomains: [
@@ -42,6 +42,16 @@ const MAX_TAG = 30;
 const MAX_TAGS = 20;
 const FEED_LIMIT = 50;
 const SEARCH_LIMIT = 30;
+const FREE_SECTION_ID = 'free';
+const FREE_HOME_MIN = 8;
+const FREE_HOME_PAGES = 2;
+const FREE_HOME_ITEMS = 24;
+const FREE_LIST_PAGES = 2;
+const FREE_LIST_ITEMS = 40;
+const GUEST_TOKEN_FALLBACK_SEC = 600;
+const GUEST_TOKEN_MARGIN_SEC = 60;
+const LOCK_REASON = '该集需付费观看';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 入口页 jn34.com 只列出线路；API 与内容均在各线路域名下。
 const ENDPOINTS = [
@@ -137,10 +147,14 @@ function toItem(row) {
     item.entryEpisodeId = String(play.episode_id || play.episode_number || '');
   }
   if (row.commerce && typeof row.commerce.charge_type === 'string' && row.commerce.charge_type !== 'free') {
-    item.locked = true;
-    item.lockReason = '后续分集需账号登录解锁';
+    item.badge = '付费';
   }
   return item;
+}
+
+function isFreeRow(row) {
+  const commerce = row && row.commerce;
+  return !!commerce && commerce.charge_type === 'free';
 }
 
 async function request(hg, path, ctx, init) {
@@ -165,64 +179,195 @@ async function request(hg, path, ctx, init) {
   return body;
 }
 
-function pageCursor(cursor) {
-  const page = Math.floor(Number(cursor));
-  return Number.isFinite(page) && page > 1 ? page : 1;
+function emptyFeedPage() {
+  return { rows: [], next: null };
 }
 
-// 从 feeds 推荐流中按 drama id 查找首集播放地址。
-async function firstEpisodePlay(hg, dramaId, ctx) {
-  const path = '/api/feeds/recommended?limit=' + FEED_LIMIT;
-  const data = await request(hg, path, ctx);
-  const items = data && data.data && Array.isArray(data.data.items) ? data.data.items : [];
-  for (const row of items) {
-    if (!row || row.id !== dramaId) continue;
-    const play = row.play;
-    if (play && play.media && typeof play.media.manifest_url === 'string' && play.media.manifest_url) {
-      return {
-        url: play.media.manifest_url,
-        expiresAt: toMillis(play.media.expires_at),
-        episodeId: String(play.episode_id || ''),
-      };
-    }
-    return null;
+// 上游 feeds 无服务端付费过滤，只能翻页后在本地筛出免费剧。
+async function feedPage(hg, ctx, cursor) {
+  const path = '/api/feeds/recommended?limit=' + FEED_LIMIT
+    + (cursor ? '&cursor=' + encodeURIComponent(String(cursor)) : '');
+  const res = await hg.http.fetch({
+    url: apiUrl(hg, path),
+    responseType: 'json',
+    timeoutMs: API_TIMEOUT_MS,
+    credentials: 'omit',
+    signal: ctx && ctx.signal ? ctx.signal : undefined,
+  });
+  if (!res.ok || !res.data || typeof res.data !== 'object') {
+    hg.log.warn('推荐流请求失败', String(res.status));
+    return emptyFeedPage();
   }
-  return null;
+  const payload = res.data.data;
+  if (!payload || typeof payload !== 'object') return emptyFeedPage();
+  return {
+    rows: Array.isArray(payload.items) ? payload.items : [],
+    next: payload.next_cursor ? String(payload.next_cursor) : null,
+  };
+}
+
+async function collectFree(hg, ctx, cursor, maxPages, maxItems) {
+  const items = [];
+  const seen = {};
+  let next = cursor ? String(cursor) : null;
+  let pageNo = 0;
+  while (pageNo < maxPages) {
+    const page = await feedPage(hg, ctx, next);
+    if (!page.rows.length) return { items: items, next: null };
+    pageNo += 1;
+    for (const row of page.rows) {
+      if (!isFreeRow(row)) continue;
+      const it = toItem(row);
+      if (it && !seen[it.id]) {
+        seen[it.id] = true;
+        items.push(it);
+      }
+      if (items.length >= maxItems) break;
+    }
+    const prev = next;
+    next = page.next;
+    if (items.length >= maxItems || !next || next === prev) break;
+  }
+  return { items: items, next: next };
+}
+
+let guestToken = '';
+let guestTokenExpireAt = 0;
+let guestDeviceId = '';
+
+function deviceId(hg) {
+  if (guestDeviceId) return guestDeviceId;
+  try {
+    guestDeviceId = hg.crypto.randomUUID();
+  } catch (err) {
+    guestDeviceId = '00000000-0000-4000-8000-' + String(Date.now()).slice(-12).padStart(12, '0');
+  }
+  return guestDeviceId;
+}
+
+// 游客会话只换取匿名凭据，不涉及账号登录，也不解锁任何需要付费的分集。
+async function ensureGuestToken(hg, ctx, force) {
+  const now = Date.now();
+  if (!force && guestToken && now < guestTokenExpireAt) return guestToken;
+  const res = await hg.http.fetch({
+    url: apiUrl(hg, '/api/guest-sessions'),
+    method: 'POST',
+    body: { json: { device_id: deviceId(hg) } },
+    responseType: 'json',
+    timeoutMs: API_TIMEOUT_MS,
+    credentials: 'omit',
+    signal: ctx && ctx.signal ? ctx.signal : undefined,
+  });
+  const data = res && res.ok && res.data && typeof res.data === 'object' ? res.data.data : null;
+  if (!data || typeof data.access_token !== 'string' || !data.access_token) {
+    throw new hg.PluginError('UPSTREAM_ERROR', '获取游客凭据失败', { retryable: true });
+  }
+  guestToken = data.access_token;
+  const expiresAt = toMillis(data.expires_at);
+  const ttlSec = expiresAt !== undefined
+    ? Math.max(60, Math.floor((expiresAt - now) / 1000) - GUEST_TOKEN_MARGIN_SEC)
+    : GUEST_TOKEN_FALLBACK_SEC;
+  guestTokenExpireAt = now + ttlSec * 1000;
+  return guestToken;
+}
+
+async function openPlaybackSession(hg, episodeId, ctx, forceToken) {
+  const token = await ensureGuestToken(hg, ctx, forceToken);
+  const res = await hg.http.fetch({
+    url: apiUrl(hg, '/api/playback/sessions'),
+    method: 'POST',
+    headers: { Accept: 'application/json', Authorization: 'Bearer ' + token },
+    body: { json: { episode_id: episodeId } },
+    responseType: 'json',
+    timeoutMs: API_TIMEOUT_MS,
+    credentials: 'omit',
+    signal: ctx && ctx.signal ? ctx.signal : undefined,
+  });
+  const body = res && res.data && typeof res.data === 'object' ? res.data : null;
+  const data = body && body.data && typeof body.data === 'object' ? body.data : null;
+  const media = data && data.media && typeof data.media === 'object' ? data.media : null;
+  const error = body && body.error && typeof body.error === 'object' ? body.error : null;
+  return {
+    status: res ? res.status : 0,
+    code: error && typeof error.code === 'string' ? error.code : '',
+    dramaId: data && data.drama_id !== undefined && data.drama_id !== null ? String(data.drama_id) : '',
+    url: media && typeof media.manifest_url === 'string' ? media.manifest_url : '',
+    expiresAt: toMillis(media && media.expires_at),
+  };
 }
 
 export default function (hg) {
   return {
     home: {
       async getSections(_params, ctx) {
-        const data = await request(hg, '/api/feeds/recommended?limit=' + FEED_LIMIT, ctx);
-        const rows = data && data.data && Array.isArray(data.data.items) ? data.data.items : [];
-        const items = [];
-        for (const row of rows) {
+        const first = await feedPage(hg, ctx, null);
+        const sections = [];
+        const recommended = [];
+        for (const row of first.rows) {
           const it = toItem(row);
-          if (it) items.push(it);
-          if (items.length >= 30) break;
+          if (it) recommended.push(it);
+          if (recommended.length >= 30) break;
         }
-        return {
-          items: items.length
-            ? [{ id: 'recommended', title: '为你推荐', layout: 'grid', imageAspect: 'portrait', items: items, more: true }]
-            : [],
-          next: null,
-        };
+        if (recommended.length) {
+          sections.push({
+            id: 'recommended', title: '为你推荐', layout: 'grid',
+            imageAspect: 'portrait', items: recommended, more: true,
+          });
+        }
+        // 免费条目只能本地筛出；第一页不够时最多再翻一页，避免拖慢首页。
+        const free = [];
+        const seenFree = {};
+        for (const row of first.rows) {
+          if (!isFreeRow(row)) continue;
+          const it = toItem(row);
+          if (it && !seenFree[it.id]) {
+            seenFree[it.id] = true;
+            free.push(it);
+          }
+          if (free.length >= FREE_HOME_ITEMS) break;
+        }
+        let cursor = first.next;
+        let pageNo = 1;
+        while (pageNo < FREE_HOME_PAGES && free.length < FREE_HOME_MIN && cursor) {
+          const page = await feedPage(hg, ctx, cursor);
+          if (!page.rows.length) break;
+          pageNo += 1;
+          for (const row of page.rows) {
+            if (!isFreeRow(row)) continue;
+            const it = toItem(row);
+            if (it && !seenFree[it.id]) {
+              seenFree[it.id] = true;
+              free.push(it);
+            }
+            if (free.length >= FREE_HOME_ITEMS) break;
+          }
+          if (page.next === cursor) break;
+          cursor = page.next;
+        }
+        if (free.length) {
+          sections.push({
+            id: FREE_SECTION_ID, title: '免费专区', layout: 'grid',
+            imageAspect: 'portrait', items: free, more: true,
+          });
+        }
+        return { items: sections, next: null };
       },
 
       async listSection(params, ctx) {
         const sectionId = params && params.sectionId;
+        const cursor = params && params.cursor ? String(params.cursor) : null;
+        if (sectionId === FREE_SECTION_ID) {
+          return collectFree(hg, ctx, cursor, FREE_LIST_PAGES, FREE_LIST_ITEMS);
+        }
         if (sectionId !== 'recommended') throw new hg.PluginError('NOT_FOUND', '未知首页分区');
-        const data = await request(hg, '/api/feeds/recommended?limit=' + FEED_LIMIT, ctx);
-        const rows = data && data.data && Array.isArray(data.data.items) ? data.data.items : [];
+        const page = await feedPage(hg, ctx, cursor);
         const items = [];
-        for (const row of rows) {
+        for (const row of page.rows) {
           const it = toItem(row);
           if (it) items.push(it);
           if (items.length >= 100) break;
         }
-        const nextCursor = data && data.data && data.data.next_cursor;
-        return { items: items, next: nextCursor ? String(nextCursor) : null };
+        return { items: items, next: page.next };
       },
     },
 
@@ -246,25 +391,30 @@ export default function (hg) {
 
     catalog: {
       async getCategories(_params, ctx) {
-        // 上游无分类浏览；仅提供推荐入口。
-        return [{ id: 'recommended', label: '为你推荐' }];
+        // 上游无分类浏览；提供推荐与免费两个入口。
+        return [
+          { id: 'recommended', label: '为你推荐' },
+          { id: FREE_SECTION_ID, label: '免费专区' },
+        ];
       },
 
       async list(params, ctx) {
         const categoryId = typeof (params && params.categoryId) === 'string' ? params.categoryId.trim() : '';
+        const cursor = params && params.cursor ? String(params.cursor) : null;
+        if (categoryId === FREE_SECTION_ID) {
+          return collectFree(hg, ctx, cursor, FREE_LIST_PAGES, FREE_LIST_ITEMS);
+        }
         if (categoryId && categoryId !== 'recommended') {
           throw new hg.PluginError('NOT_FOUND', '未知分类');
         }
-        const data = await request(hg, '/api/feeds/recommended?limit=' + FEED_LIMIT, ctx);
-        const rows = data && data.data && Array.isArray(data.data.items) ? data.data.items : [];
+        const page = await feedPage(hg, ctx, cursor);
         const items = [];
-        for (const row of rows) {
+        for (const row of page.rows) {
           const it = toItem(row);
           if (it) items.push(it);
           if (items.length >= 100) break;
         }
-        const nextCursor = data && data.data && data.data.next_cursor;
-        return { items: items, next: nextCursor ? String(nextCursor) : null };
+        return { items: items, next: page.next };
       },
     },
 
@@ -283,6 +433,17 @@ export default function (hg) {
         if (!drama || !catalog) throw new hg.PluginError('UPSTREAM_CHANGED', '作品数据结构已变化');
         const item = toItem(drama);
         if (!item) throw new hg.PluginError('UPSTREAM_CHANGED', '作品数据结构已变化');
+        // access 由上游按分集给出 can_play（匿名即可取得），比集号推断更可靠。
+        const accessRows = catalogRes && catalogRes.data && Array.isArray(catalogRes.data.access)
+          ? catalogRes.data.access : null;
+        const accessMap = {};
+        if (accessRows) {
+          for (const row of accessRows) {
+            if (row && typeof row === 'object' && row.episode_id !== undefined && row.episode_id !== null) {
+              accessMap[String(row.episode_id)] = row;
+            }
+          }
+        }
         const rows = Array.isArray(catalog.episodes) ? catalog.episodes : [];
         const episodes = [];
         for (const row of rows) {
@@ -299,10 +460,14 @@ export default function (hg) {
           if (title) episode.title = title;
           const duration = toNumber(row.duration_seconds);
           if (duration !== undefined) episode.durationSec = duration;
-          // 仅首集匿名可播；后续分集需账号登录（本插件未实现登录）。
-          if (epNum > 1 || row.is_first !== true) {
+          // 上游对需付费的分集返回 can_play=false（首集免费也为 false 之外的显式值）。
+          const access = accessMap[episode.id];
+          const playable = access && typeof access.can_play === 'boolean'
+            ? access.can_play
+            : row.is_first === true;
+          if (!playable) {
             episode.locked = true;
-            episode.lockReason = '后续分集需账号登录解锁';
+            episode.lockReason = LOCK_REASON;
           }
           episodes.push(episode);
         }
@@ -315,22 +480,37 @@ export default function (hg) {
       async resolvePlayback(params, ctx) {
         const mediaId = params && params.mediaId !== undefined ? String(params.mediaId) : '';
         const episodeId = params && params.episodeId !== undefined ? String(params.episodeId) : '';
-        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mediaId)) {
+        if (!UUID_RE.test(mediaId)) {
           throw new hg.PluginError('INVALID_ARGUMENT', '作品标识不合法');
+        }
+        if (!UUID_RE.test(episodeId)) {
+          throw new hg.PluginError('INVALID_ARGUMENT', '分集标识不合法');
         }
         const formats = hg.env && hg.env.media ? hg.env.media.formats : null;
         if (Array.isArray(formats) && formats.length && formats.indexOf('hls') === -1) {
           throw new hg.PluginError('UNSUPPORTED', '当前播放路径不支持 HLS');
         }
-        // 仅首集可通过推荐流匿名取得直链；后续分集需登录会话（/api/playback/sessions，本插件未实现）。
-        const play = await firstEpisodePlay(hg, mediaId, ctx);
-        if (!play || !play.episodeId || (episodeId && play.episodeId !== episodeId)) {
-          throw new hg.PluginError('AUTH_REQUIRED', '该分集需账号登录解锁，本插件未实现登录');
+        // 播放会话只发匿名游客凭据；上游对需要付费的分集返回 403，插件如实上报。
+        let session = await openPlaybackSession(hg, episodeId, ctx, false);
+        if (session.status === 401) session = await openPlaybackSession(hg, episodeId, ctx, true);
+        if (session.status === 403) {
+          if (session.code === 'PAYMENT_REQUIRED') throw new hg.PluginError('CONTENT_LOCKED', LOCK_REASON);
+          throw new hg.PluginError('CONTENT_LOCKED', '上游拒绝访问该分集（HTTP 403）');
+        }
+        if (session.status === 404 || session.status === 410) {
+          throw new hg.PluginError('NOT_FOUND', '该分集不存在或已下架');
+        }
+        if (!session.url) {
+          hg.log.warn('播放会话未返回地址', String(session.status));
+          throw new hg.PluginError('UPSTREAM_CHANGED', '上游未返回可播放地址');
+        }
+        if (session.dramaId && session.dramaId !== mediaId) {
+          throw new hg.PluginError('NOT_FOUND', '该分集不属于指定作品');
         }
         const info = {
-          streams: [{ kind: 'media', format: 'hls', url: play.url, label: '默认' }],
+          streams: [{ kind: 'media', format: 'hls', url: session.url, label: '默认' }],
         };
-        if (play.expiresAt !== undefined) info.expiresAt = play.expiresAt;
+        if (session.expiresAt !== undefined) info.expiresAt = session.expiresAt;
         return info;
       },
 

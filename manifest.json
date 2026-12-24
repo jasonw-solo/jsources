@@ -19,8 +19,8 @@
     {
       "id": "banana.short",
       "name": "香蕉短剧",
-      "version": "0.1.0",
-      "description": "香蕉短剧公开接口内容源（首页推荐、搜索、详情与首集播放）",
+      "version": "0.1.1",
+      "description": "香蕉短剧公开接口内容源（首页推荐、免费专区、搜索、详情与分集播放）",
       "url": "banana.js"
     },
     {

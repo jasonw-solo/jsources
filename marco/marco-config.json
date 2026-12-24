@@ -10,6 +10,66 @@
       "quickSearch": 1,
       "filterable": 0,
       "ext": ""
+    },
+    {
+      "key": "lvguo",
+      "name": "绿果短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/lvguo-spider.js?v=1.0.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "kkav",
+      "name": "KKAV",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/kkav-spider.js?v=1.0.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "bl911",
+      "name": "911爆料网",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/bl911-spider.js?v=1.0.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "chengguo",
+      "name": "橙果短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/chengguo-spider.js?v=1.0.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "banana",
+      "name": "香蕉短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/banana-spider.js?v=1.0.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "banana2",
+      "name": "香蕉短剧2",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/banana2-spider.js?v=1.0.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
     }
   ],
   "lives": [],

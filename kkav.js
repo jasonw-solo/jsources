@@ -1,7 +1,7 @@
 export const meta = {
   id: 'kkav.source',
   name: 'KKAV',
-  version: '0.1.6',
+  version: '0.1.7',
   protocol: 1,
   kind: 'source',
   description: 'KKAV 短视频内容源（PC 模板站：首页分区、分类、搜索、详情与多线路播放）。',
@@ -28,11 +28,9 @@ const MAX_TITLE = 200;
 const MAX_TAG = 30;
 const CONFIG_TTL_MS = 300000;
 const PAGE_FULL_HINT = 25;
-// 封面是逐条 txt 请求，限制并发并缓存，避免首页上百条时拖慢与重复拉取。
-const COVER_CONCURRENCY = 12;
-const COVER_CACHE_MS = 1800000;
-const COVER_CACHE_MAX = 400;
+// 封面是图床上的 txt，交给宿主按需取回后由 transformResource 还原，插件不在列表阶段联网。
 const COVER_DIR = 'cover_64_2/';
+const COVER_TRANSFORM = 'cover64';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -341,51 +339,11 @@ function unwrapCoverText(raw) {
   return 'data:image/' + type + ';base64,' + body;
 }
 
-const coverCache = new Map();
-
-async function coverDataUri(hg, url, ctx) {
-  if (!url) return '';
-  const hit = coverCache.get(url);
-  if (hit && Date.now() - hit.at < COVER_CACHE_MS) return hit.uri;
-  let uri = '';
-  try {
-    uri = unwrapCoverText(await fetchText(hg, url, ctx));
-  } catch (err) {
-    return '';
-  }
-  if (uri) {
-    if (coverCache.size >= COVER_CACHE_MAX) {
-      const oldest = coverCache.keys().next();
-      if (!oldest.done) coverCache.delete(oldest.value);
-    }
-    coverCache.set(url, { at: Date.now(), uri: uri });
-  }
-  return uri;
-}
-
-// 条目 id 形如 "{tagId}/{movieId}"，封面表按 movieId 索引。
-function fillCovers(hg, items, coverMap, ctx) {
-  const movieIdOf = function (item) {
-    const m = /\/(\d{1,20})$/.exec(String((item && item.id) || ''));
-    return m ? m[1] : '';
-  };
-  let cursor = 0;
-  const worker = async function () {
-    while (cursor < items.length) {
-      const item = items[cursor];
-      cursor += 1;
-      if (!item || item.cover) continue;
-      const key = movieIdOf(item);
-      const url = key ? coverMap[key] : '';
-      if (!url) continue;
-      const uri = await coverDataUri(hg, url, ctx);
-      if (uri) item.cover = uri;
-    }
-  };
-  const lanes = [];
-  const total = Math.min(COVER_CONCURRENCY, items.length);
-  for (let i = 0; i < total; i += 1) lanes.push(worker());
-  return Promise.all(lanes).then(function () { return items; });
+// 插件只给出 txt 地址与变换名，由宿主在渲染封面时取回并调用 transformResource。
+// 首页一次有上百条卡片，若在此处批量联网会把 getSections 拖到宿主超时。
+function coverRef(url) {
+  if (!url) return null;
+  return { url: url, transform: { type: 'plugin', name: COVER_TRANSFORM } };
 }
 
 function sectionTitle(sectionHtml) {
@@ -404,7 +362,7 @@ function cardTitle(block) {
   return clipText(stripTags(h4[1]), MAX_TITLE) || '';
 }
 
-function cardItem(block) {
+function cardItem(block, coverMap) {
   const link = /\/htm\/play(\d{1,10})\/(\d{1,20})\.htm/.exec(block);
   if (!link) return null;
   const tagId = link[1];
@@ -413,7 +371,8 @@ function cardItem(block) {
   if (!title) return null;
   const id = tagId + '/' + movieId;
   const item = { id: id, title: title, type: 'short', mediaId: id, entryEpisodeId: id };
-
+  const cover = coverRef(coverMap[movieId]);
+  if (cover) item.cover = cover;
   const duration = /duration_format[^>]*>\s*(\d{1,3}):(\d{2}):(\d{2})/.exec(block);
   if (duration) {
     item.durationSec = toNumber(duration[1]) * 3600
@@ -431,11 +390,11 @@ function cardItem(block) {
   return item;
 }
 
-function parseCards(html, limit) {
+function parseCards(html, coverMap, limit) {
   const items = [];
   const seen = {};
   for (const block of splitBlocks(html, 'div', 'cell video-listing')) {
-    const item = cardItem(block);
+    const item = cardItem(block, coverMap);
     if (!item || seen[item.id]) continue;
     seen[item.id] = 1;
     items.push(item);
@@ -454,7 +413,7 @@ async function listPage(hg, path, cursor, ctx) {
   const html = await fetchHtml(hg, path, ctx);
   const conf = await safeConfig(hg, ctx);
   const coverMap = collectCovers(html, conf.tupath);
-  const items = await fillCovers(hg, parseCards(html, 60), coverMap, ctx);
+  const items = parseCards(html, coverMap, 60);
   const next = items.length >= PAGE_FULL_HINT ? String(page + 1) : null;
   return { items: items, next: next };
 }
@@ -540,28 +499,20 @@ export default function (hg) {
         const html = await fetchHtml(hg, '/home.htm', ctx);
         const conf = await safeConfig(hg, ctx);
         const coverMap = collectCovers(html, conf.tupath);
-        const blocks = [];
+        const sections = [];
         for (const block of splitBlocks(html, 'section', 'section-content')) {
-          const items = parseCards(block, 60);
-          if (items.length) blocks.push({ block: block, items: items });
-          if (blocks.length >= 8) break;
-        }
-        // 各分区共用同一个并发池，避免逐区串行拉封面。
-        const all = [];
-        for (const row of blocks) {
-          for (const item of row.items) all.push(item);
-        }
-        await fillCovers(hg, all, coverMap, ctx);
-        const sections = blocks.map(function (row, index) {
-          return {
-            id: 'home:' + index,
-            title: sectionTitle(row.block) || '推荐',
+          const items = parseCards(block, coverMap, 60);
+          if (!items.length) continue;
+          sections.push({
+            id: 'home:' + sections.length,
+            title: sectionTitle(block) || '推荐',
             layout: 'grid',
             imageAspect: 'landscape',
-            items: row.items,
+            items: items,
             more: true,
-          };
-        });
+          });
+          if (sections.length >= 8) break;
+        }
         return { items: sections, next: null };
       },
 
@@ -637,11 +588,8 @@ export default function (hg) {
         };
         const conf = await safeConfig(hg, ctx);
         const coverMap = collectCovers(page.html, conf.tupath);
-        const coverUrl = coverMap[parsed.movieId];
-        if (coverUrl) {
-          const uri = await coverDataUri(hg, coverUrl, ctx);
-          if (uri) item.cover = uri;
-        }
+        const cover = coverRef(coverMap[parsed.movieId]);
+        if (cover) item.cover = cover;
         return Object.assign({}, item, {
           playlists: [{
             id: 'main',
@@ -709,6 +657,22 @@ export default function (hg) {
           { id: 'main', label: '主站 28hcrb.com', url: DEFAULT_ORIGIN },
         ];
       },
+    },
+
+    // 宿主取回封面 txt 后调用这里，把 base64 文本还原成图片字节。
+    transformResource(params) {
+      const name = params && params.name;
+      if (name !== COVER_TRANSFORM) {
+        throw new hg.PluginError('INVALID_ARGUMENT', '未知的资源变换');
+      }
+      const bytes = params && params.data ? params.data : new Uint8Array(0);
+      const uri = unwrapCoverText(hg.codec.utf8Decode(bytes));
+      const comma = uri.indexOf(',');
+      if (comma === -1) throw new hg.PluginError('UPSTREAM_CHANGED', '封面数据无法解析');
+      return {
+        data: hg.codec.base64Decode(uri.slice(comma + 1)),
+        contentType: uri.slice(5, uri.indexOf(';', 5)),
+      };
     },
   };
 }

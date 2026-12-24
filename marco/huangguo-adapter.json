@@ -9,11 +9,11 @@
     {
       "id": "huangguo-js",
       "matchApis": [
-        "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/huangguo-spider.js*"
+        "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-spider.js*"
       ],
       "matchNamePattern": "黄果短剧",
       "kind": "js",
-      "scriptUrl": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/huangguo-spider.js?v=1.0.1",
+      "scriptUrl": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-spider.js?v=1.0.1",
       "description": "黄果短剧：最新/推荐/分类/搜索/详情/播放"
     }
   ]

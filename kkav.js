@@ -1,7 +1,7 @@
 export const meta = {
   id: 'kkav.source',
   name: 'KKAV',
-  version: '0.1.3',
+  version: '0.1.4',
   protocol: 1,
   kind: 'source',
   description: 'KKAV 短视频内容源（入口跳板自动解析、首页分区、分类、搜索、详情与播放）。',
@@ -172,6 +172,15 @@ function isEntryHost(origin) {
   return /^https?:\/\/(?:www\.)?28hcrb\.com/i.test(String(origin || ''));
 }
 
+// 入口与主站同域时无需再解析跳板（否则每次都要多发一次发布页请求）。
+function sameOriginHost(a, b) {
+  const host = function (u) {
+    const m = /^https?:\/\/([^/]+)/i.exec(String(u || ''));
+    return m ? m[1].toLowerCase().replace(/^www\./, '') : '';
+  };
+  return host(a) !== '' && host(a) === host(b);
+}
+
 function parseJumpDomains(html) {
   const domains = [];
   const push = function (value) {
@@ -245,7 +254,7 @@ async function entryOrigin(hg, ctx) {
 async function resolveOrigin(hg, ctx) {
   if (resolvedOrigin) return resolvedOrigin;
   const endpoint = currentEndpointOrigin(hg);
-  if (endpoint && !isEntryHost(endpoint)) {
+  if (endpoint && (!isEntryHost(endpoint) || sameOriginHost(endpoint, DEFAULT_ORIGIN))) {
     resolvedOrigin = endpoint;
     return resolvedOrigin;
   }
@@ -569,7 +578,7 @@ export default function (hg) {
       list() {
         return [
           { id: 'main', label: '主站 28hcrb.com', url: DEFAULT_ORIGIN },
-          { id: 'entry', label: '入口 28hcrb.com（自动解析）', url: 'https://www.28hcrb.com' },
+
         ];
       },
     },

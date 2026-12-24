@@ -1,25 +1,24 @@
 export const meta = {
   id: 'kkav.source',
   name: 'KKAV',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   kind: 'source',
   description: 'KKAV 短视频内容源（入口跳板自动解析、首页分区、分类、搜索、详情与播放）。',
   author: 'local',
   mature: true,
   linkDomains: [
-    '23rtqz.com',
-    'www.23rtqz.com',
-    '62mwxk.com',
+    '28hcrb.com',
+    'www.28hcrb.com',
     'qhkjapp.com',
     'xinghun1.com',
     'aisheji8.com',
   ],
 };
 
-// 入口仅做域名跳转；真实站点域名会随日期轮换，插件运行时解析。
-const ENTRY_URL = 'https://62mwxk.com/';
-const DEFAULT_ORIGIN = 'https://www.23rtqz.com';
+// 发布页本身即最新站点域名（页面用 window.location.hostname 生成入口）；域名会轮换，插件运行时解析。
+const ENTRY_URL = 'https://www.28hcrb.com/index.htm';
+const DEFAULT_ORIGIN = 'https://www.28hcrb.com';
 const MEDIA_BASE = 'https://h1.qhkjapp.com';
 const COVER_BASE = 'https://ddd.aisheji8.com';
 const API_TIMEOUT_MS = 20000;
@@ -170,7 +169,7 @@ function currentEndpointOrigin(hg) {
 }
 
 function isEntryHost(origin) {
-  return /^https?:\/\/(?:www\.)?62mwxk\.com/i.test(String(origin || ''));
+  return /^https?:\/\/(?:www\.)?28hcrb\.com/i.test(String(origin || ''));
 }
 
 function parseJumpDomains(html) {
@@ -230,6 +229,11 @@ async function requestText(hg, url, ctx) {
 async function entryOrigin(hg, ctx) {
   try {
     const html = await requestText(hg, ENTRY_URL, ctx);
+    // 发布页用 window.location.hostname 生成入口，说明页面所在域名即最新站点。
+    if (/LockDomain\s*=\s*window\.location\.hostname/i.test(html)) {
+      const m = /^(https?:\/\/[^/]+)/i.exec(ENTRY_URL);
+      if (m) return m[1];
+    }
     const domains = parseJumpDomains(html);
     if (domains.length) return 'https://www.' + domains[0];
   } catch (err) {
@@ -564,8 +568,8 @@ export default function (hg) {
     endpoints: {
       list() {
         return [
-          { id: 'main', label: '主站 23rtqz.com', url: DEFAULT_ORIGIN },
-          { id: 'entry', label: '入口 62mwxk.com（自动解析）', url: 'https://62mwxk.com' },
+          { id: 'main', label: '主站 28hcrb.com', url: DEFAULT_ORIGIN },
+          { id: 'entry', label: '入口 28hcrb.com（自动解析）', url: 'https://www.28hcrb.com' },
         ];
       },
     },

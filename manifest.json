@@ -5,7 +5,7 @@
     {
       "id": "huangguo.short",
       "name": "黄果短剧",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "黄果短剧公开接口内容源（首页、搜索、分类、详情、分集播放）",
       "url": "huangguo.js"
     },

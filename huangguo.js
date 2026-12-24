@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguo.short',
   name: '黄果短剧',
-  version: '0.1.5',
+  version: '0.1.6',
   protocol: 1,
   kind: 'source',
   description: '黄果短剧公开接口内容源（单文件 HPP 插件，含首页、搜索、分类、详情与分集播放）。',
@@ -20,10 +20,11 @@ export const meta = {
 };
 
 const DEFAULT_ORIGIN = 'https://thu.tsfvpxodxtk.cc';
-// 图床域名随站点部署整体轮换（jshdwz.cn → hfdqcn.cn），静态值只作兜底；
+// 图床域名随站点部署整体轮换（jshdwz.cn → hfdqcn.cn，最近一次实测为 2026-12-24 轮换到 xafakw.cn），静态值只作兜底；
 // 运行时从公开的 /api/site/config 读 webp.hosts 校正，避免再次换域名后整站封面失效。
-const PICTURE_ORIGIN = 'https://pic.hfdqcn.cn';
+const PICTURE_ORIGIN = 'https://pic.xafakw.cn';
 const PICTURE_HOSTS = [
+  'pic.xafakw.cn', 'new.xafakw.cn', 'new2.xafakw.cn', 'image.xafakw.cn',
   'pic.hfdqcn.cn', 'new.hfdqcn.cn', 'new2.hfdqcn.cn', 'image.hfdqcn.cn',
   'pic.jshdwz.cn', 'new.jshdwz.cn', 'new2.jshdwz.cn', 'image.jshdwz.cn',
   'pic.aluxvl.cn', 'huangguoai.com',

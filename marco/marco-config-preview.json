@@ -1,0 +1,90 @@
+{
+  "spider": "",
+  "sites": [
+    {
+      "key": "huangguo",
+      "name": "黄果短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-win.js?v=1.2.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "lvguo",
+      "name": "绿果短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/lvguo-win.js?v=1.2.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "kkav",
+      "name": "KKAV",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/kkav-preview.js?v=1.2.1",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": "{\"host\":\"https://www.84xpdf.com\"}"
+    },
+    {
+      "key": "bl911",
+      "name": "911爆料网",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/bl911-win.js?v=1.2.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": "{\"host\":\"https://d9altmxkp5q0i.cloudfront.net\"}"
+    },
+    {
+      "key": "chengguo",
+      "name": "橙果短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/chengguo-win.js?v=1.2.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    },
+    {
+      "key": "banana",
+      "name": "香蕉短剧",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/banana-win.js?v=1.2.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": "{\"host\":\"https://xjai7.com\"}"
+    },
+    {
+      "key": "banana2",
+      "name": "香蕉短剧2",
+      "type": 3,
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/banana2-win.js?v=1.2.0",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "ext": ""
+    }
+  ],
+  "lives": [],
+  "parses": [],
+  "flags": [
+    "youku",
+    "qq",
+    "iqiyi",
+    "qiyi",
+    "letv",
+    "sohu",
+    "tudou",
+    "pptv",
+    "mgtv",
+    "wasu",
+    "bilibili"
+  ]
+}

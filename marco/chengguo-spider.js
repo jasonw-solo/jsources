@@ -15,9 +15,11 @@
  */
 
 var CG_VERSION = '1.0.0';
-var CG_ORIGIN = 'https://chengguodj.com';
-// 实测首页 1.3s、详情 1.7s，单请求 4s 足够；首页结果短时缓存，首页与 homeVod 各取一次。
-var CG_TIMEOUT = 4000;
+// 主域 chengguodj.com 首页实测 8~22s 常直接超时；m 子域是同一后端的移动版
+// （首页 2.8s、分类 1.9~4.5s、详情 2.1~3.4s、播放 2.2~2.3s，Nuxt 结构一致），默认走 m 子域。
+var CG_ORIGIN = 'https://m.chengguodj.com';
+// m 子域实测 2~4.5s，单请求 5s 足够；首页结果短时缓存，首页与 homeVod 各取一次。
+var CG_TIMEOUT = 5000;
 var CG_HOME_TTL = 120000;
 var CG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';

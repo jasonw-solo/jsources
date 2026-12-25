@@ -1,20 +1,24 @@
 /**
  * KKAV — MarcoMovie 桌面端 preview 脚本源（preview 订阅通道专用）
  *
- * 与 kkav-win.js 的差异：gzip 未解压自愈、首页分类页兜底、空列表诊断条目。
+ * 与 kkav-win.js 的差异：单请求超时 8s、单方法预算 11s、空列表诊断条目。
  *
  * 桌面端 req 是 async，返回 Promise<{code,url,headers,content}>（js_source_host.dart:1034），
  * 宿主会 await 脚本方法的返回值，因此这里全部 async/await。
  * 站点结构与选择器说明见 kkav-spider.js（Android 同步版）。
  */
 
-var KK_VERSION = '1.2.1';
+var KK_VERSION = '1.2.2';
 // 站点域名按天轮换：这里放当前有效域名，失效时再从发布页的 url2.push 里自愈。
 var KK_ORIGIN = 'https://www.84xpdf.com';
 var KK_ENTRY = 'https://www.28hcrb.com/index.htm';
 var KK_TUPATH = 'https://ddd.aisheji8.com/data/';
-// 桌面端单次调用预算 12s；首页要 config.js + home.htm 两次串行，单次 3s 足够。
-var KK_TIMEOUT = 3000;
+// 桌面端单次调用预算 12s；首页要 config.js + home.htm 两次串行，详情页还要 config.js。
+// 单请求 3s 对轮换域名太紧，放宽到 5s；KK_BUDGET 兜住整次调用。
+var KK_TIMEOUT = 8000;
+var KK_BUDGET = 11000;
+var KK_DIAG = '';
+var KK_DEAD = 0;
 var KK_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 var KK_MAIN = 'KKAV';
@@ -37,6 +41,15 @@ function kkLog(msg) {
 }
 
 function kkNow() { return (new Date()).getTime(); }
+
+function kkBegin() { KK_DEAD = kkNow() + KK_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function kkWait(want) {
+  var left = KK_DEAD ? KK_DEAD - kkNow() : KK_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
 
 function kkClip(value, max) {
   if (value === undefined || value === null) return '';
@@ -112,9 +125,6 @@ function kkHostFn() {
   return fn;
 }
 
-var KK_DIAG_GZ = 0;
-var KK_DIAG = '';
-
 var KK_B64_TABLE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function kkBase64Bytes(b64) {
@@ -168,6 +178,7 @@ function kkUtf8Text(bytes) {
 }
 
 // 宿主未解压 gzip 时，utf8.decode(allowMalformed) 会产出大量 U+FFFD。
+// 本站首页强制 gzip（Accept-Encoding: identity 也照发），所以这个分支是必需路径。
 function kkLooksGarbled(body) {
   return typeof body === 'string' && body.length > 0 && body.indexOf('\ufffd') >= 0;
 }
@@ -186,7 +197,8 @@ async function kkFetchGzip(url, opts) {
   if (!fn) return '';
   var o = kkCloneOpts(opts);
   o.buffer = 2;
-  o.timeout = o.timeout || KK_TIMEOUT;
+  o.timeout = kkWait(o.timeout || KK_TIMEOUT);
+  if (!o.timeout) return '';
   var raw = null;
   try {
     raw = await fn(url, o);
@@ -211,7 +223,6 @@ async function kkFetchGzip(url, opts) {
       var ds = new DecompressionStream('gzip');
       var stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(ds);
       var buf = await new Response(stream).arrayBuffer();
-      KK_DIAG_GZ = 1;
       return kkUtf8Text(Array.prototype.slice.call(new Uint8Array(buf)));
     } catch (e) {
       return '';
@@ -230,7 +241,9 @@ async function kkFetch(url, init) {
     || 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || KK_TIMEOUT;
+  var wait = kkWait(opts.timeout || KK_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(url, opts);
@@ -541,15 +554,14 @@ async function kkHomeVod() {
   var html = await kkPage('/home.htm');
   var list = kkCards(html, KK_MAX_PAGE);
   if (!list.length) {
-    // 首页 home.htm 常被强制 gzip；分类页 /htms/listN/1.htm 实测是明文，可作兜底。
     var alt = kkCards(await kkPage('/htms/list26/1.htm'), KK_MAX_PAGE);
     if (alt.length) list = alt;
   }
   if (!list.length) {
     // preview 通道专用：完全没数据时留一条可见诊断，用户截图即可定位是
-    // 「域名取不到」(len=0) 还是「取到但解析不到卡片」(len>0)。
+    // 「域名取不到」还是「取到了但解析不到卡片」。
     // 正式订阅仍用 kkav-win.js，不受影响。
-    KK_DIAG = 'origin=' + KK_ORIGIN + ' gz=' + KK_DIAG_GZ + ' len=' + (html ? html.length : 0);
+    KK_DIAG = 'origin=' + KK_ORIGIN + ' len=' + (html ? html.length : 0);
     list.push({ vod_id: 'diag', vod_name: '[诊断] KKAV 无数据 ' + KK_DIAG });
   }
   return { list: list };
@@ -655,13 +667,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return kkToString(await kkHome()); }
+async function homeContent(filter) { kkBegin(); return kkToString(await kkHome()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return kkToString(await kkHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return kkToString(await kkCategory(tid, pg)); }
-async function detailContent(ids) { return kkToString(await kkDetail(ids)); }
-async function searchContent(wd, quick, pg) { return kkToString(await kkSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return kkToString(await kkPlay(id)); }
+async function homeVod() { kkBegin(); return kkToString(await kkHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { kkBegin(); return kkToString(await kkCategory(tid, pg)); }
+async function detailContent(ids) { kkBegin(); return kkToString(await kkDetail(ids)); }
+async function searchContent(wd, quick, pg) { kkBegin(); return kkToString(await kkSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { kkBegin(); return kkToString(await kkPlay(id)); }
 
 function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 function detail(ids) { return detailContent(ids); }

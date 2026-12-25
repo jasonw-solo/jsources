@@ -13,7 +13,7 @@
  * Android 用 huangguo-spider.js（同步版）。
  */
 
-var HG_VERSION = '1.2.0';
+var HG_VERSION = '1.2.1';
 var HG_HOSTS = [
   'https://thu.tsfvpxodxtk.cc',
   'https://pku.tsfvpxodxtk.cc',
@@ -23,8 +23,12 @@ var HG_HOSTS = [
 ];
 var HG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
-// 桌面端单次脚本调用预算 12s（js_source_host.dart:232），并发探测时单请求 3s 足够。
-var HG_TIMEOUT = 3000;
+// 桌面端单次脚本调用预算 12s（js_source_host.dart:232）。
+// 上游抖动时单请求 3s 太短，放宽到 5s；再用 HG_BUDGET 兜住整个方法，
+// 免得慢源把总耗时拖过预算被宿主掐断（那样连空列表都返回不了）。
+var HG_TIMEOUT = 5000;
+var HG_BUDGET = 10500;
+var HG_DEAD = 0;
 var HG_PAGE_SIZE = 20;
 var HG_CACHE_TTL = 300000;
 var HG_HOST_HINT = '';
@@ -46,6 +50,15 @@ function hgLog(msg) {
 
 function hgNow() {
   return (new Date()).getTime();
+}
+
+function hgBegin() { HG_DEAD = hgNow() + HG_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function hgWait(want) {
+  var left = HG_DEAD ? HG_DEAD - hgNow() : HG_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
 }
 
 function hgText(value, max) {
@@ -127,7 +140,9 @@ async function hgReq(url, options) {
   headers['User-Agent'] = headers['User-Agent'] || HG_UA;
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || HG_TIMEOUT;
+  var wait = hgWait(opts.timeout || HG_TIMEOUT);
+  if (!wait) return '';
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(url, opts);
@@ -404,6 +419,7 @@ async function init(cfg) {
 }
 
 async function homeContent(filter) {
+  hgBegin();
   return hgToString(await hgHome());
 }
 
@@ -412,22 +428,27 @@ async function home(filter) {
 }
 
 async function homeVod() {
+  hgBegin();
   return hgToString(await hgHomeVod());
 }
 
 async function categoryContent(tid, pg, filter, extend) {
+  hgBegin();
   return hgToString(await hgCategory(tid, pg));
 }
 
 async function detailContent(ids) {
+  hgBegin();
   return hgToString(await hgDetail(ids));
 }
 
 async function searchContent(wd, quick, pg) {
+  hgBegin();
   return hgToString(await hgSearch(wd, quick, pg));
 }
 
 async function playerContent(flag, id) {
+  hgBegin();
   return hgToString(await hgPlayer(flag, id));
 }
 

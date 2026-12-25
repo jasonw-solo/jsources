@@ -6,10 +6,15 @@
  * 站点结构与页面字段说明见 chengguo-spider.js（Android 同步版）。
  */
 
-var CG_VERSION = '1.2.0';
-var CG_ORIGIN = 'https://chengguodj.com';
-// 桌面端单次调用预算 12s；实测首页 1.3s、详情 1.7s，单请求 3s 足够。
-var CG_TIMEOUT = 3000;
+var CG_VERSION = '1.2.1';
+// 主域 chengguodj.com 实测首页 8~22s（同一份 312KB SSR 页面，常见直接超时）；
+// m 子域是同一后端的移动版，首页 2.8s、分类 1.9~4.5s、详情 2.1~3.4s、播放 2.2~2.3s，
+// Nuxt 数据结构与主域一致，因此默认走 m 子域。
+var CG_ORIGIN = 'https://m.chengguodj.com';
+// 桌面端单次调用预算 12s；单请求 5s + 并发双路（同 URL 冗余重试）+ BT_BUDGET 兜底。
+var CG_TIMEOUT = 5000;
+var CG_BUDGET = 10500;
+var CG_DEAD = 0;
 var CG_HOME_TTL = 120000;
 var CG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -38,6 +43,15 @@ function cgLog(msg) {
 }
 
 function cgNow() { return (new Date()).getTime(); }
+
+function cgBegin() { CG_DEAD = cgNow() + CG_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function cgWait(want) {
+  var left = CG_DEAD ? CG_DEAD - cgNow() : CG_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
 
 function cgClip(value, max) {
   if (value === undefined || value === null) return '';
@@ -79,7 +93,9 @@ async function cgFetch(url, init) {
   headers.Accept = headers.Accept || 'text/html,application/xhtml+xml';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || CG_TIMEOUT;
+  var wait = cgWait(opts.timeout || CG_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(url, opts);
@@ -98,11 +114,38 @@ async function cgFetch(url, init) {
   return { code: code, body: typeof raw === 'string' ? raw : '' };
 }
 
-// 站点偶发返回空 body（首屏单次抖动会直接空列表），最多试 3 次。
+// 上游首页约 312KB，慢网络下单次可能 6~7s，且约一半请求直接超时。
+// 并发发 2 路取先成功者，最多 2 轮；总耗时仍由 CG_BUDGET 兜底。
+function cgFirstBody(path) {
+  return new Promise(function (resolve) {
+    var total = 2;
+    var left = total;
+    var settled = false;
+    function finish(body) {
+      if (settled) return;
+      settled = true;
+      resolve(body || '');
+    }
+    for (var i = 0; i < total; i++) {
+      (function () {
+        cgFetch(CG_ORIGIN + path).then(function (res) {
+          if (res && res.body && !settled) { finish(res.body); return; }
+          left -= 1;
+          if (left === 0) finish('');
+        }, function () {
+          left -= 1;
+          if (left === 0) finish('');
+        });
+      })();
+    }
+  });
+}
+
 async function cgPage(path) {
-  for (var i = 0; i < 3; i++) {
-    var res = await cgFetch(CG_ORIGIN + path);
-    if (res.body) return res.body;
+  for (var round = 0; round < 2; round++) {
+    if (!cgWait(CG_TIMEOUT)) break;
+    var body = await cgFirstBody(path);
+    if (body) return body;
   }
   return '';
 }
@@ -452,13 +495,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return cgToString(await cgHome()); }
+async function homeContent(filter) { cgBegin(); return cgToString(await cgHome()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return cgToString(await cgHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return cgToString(await cgCategory(tid, pg)); }
-async function detailContent(ids) { return cgToString(await cgDetail(ids)); }
-async function searchContent(wd, quick, pg) { return cgToString(await cgSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return cgToString(await cgPlay(id)); }
+async function homeVod() { cgBegin(); return cgToString(await cgHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { cgBegin(); return cgToString(await cgCategory(tid, pg)); }
+async function detailContent(ids) { cgBegin(); return cgToString(await cgDetail(ids)); }
+async function searchContent(wd, quick, pg) { cgBegin(); return cgToString(await cgSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { cgBegin(); return cgToString(await cgPlay(id)); }
 
 async function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 async function detail(ids) { return detailContent(ids); }

@@ -6,13 +6,16 @@
  * 站点结构与选择器说明见 kkav-spider.js（Android 同步版）。
  */
 
-var KK_VERSION = '1.2.0';
+var KK_VERSION = '1.2.1';
 // 站点域名按天轮换：这里放当前有效域名，失效时再从发布页的 url2.push 里自愈。
 var KK_ORIGIN = 'https://www.84xpdf.com';
 var KK_ENTRY = 'https://www.28hcrb.com/index.htm';
 var KK_TUPATH = 'https://ddd.aisheji8.com/data/';
-// 桌面端单次调用预算 12s；首页要 config.js + home.htm 两次串行，单次 3s 足够。
-var KK_TIMEOUT = 3000;
+// 桌面端单次调用预算 12s；首页要 config.js + home.htm 两次串行，详情页还要 config.js。
+// 单请求 3s 对轮换域名太紧，放宽到 5s；KK_BUDGET 兜住整次调用。
+var KK_TIMEOUT = 5000;
+var KK_BUDGET = 10500;
+var KK_DEAD = 0;
 var KK_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 var KK_MAIN = 'KKAV';
@@ -35,6 +38,15 @@ function kkLog(msg) {
 }
 
 function kkNow() { return (new Date()).getTime(); }
+
+function kkBegin() { KK_DEAD = kkNow() + KK_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function kkWait(want) {
+  var left = KK_DEAD ? KK_DEAD - kkNow() : KK_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
 
 function kkClip(value, max) {
   if (value === undefined || value === null) return '';
@@ -110,6 +122,112 @@ function kkHostFn() {
   return fn;
 }
 
+var KK_B64_TABLE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function kkBase64Bytes(b64) {
+  if (typeof b64 !== 'string' || !b64) return null;
+  var out = [];
+  var buf = 0;
+  var bits = 0;
+  for (var i = 0; i < b64.length; i++) {
+    var ch = b64.charAt(i);
+    if (ch === '=') break;
+    var v = KK_B64_TABLE.indexOf(ch);
+    if (v < 0) continue;
+    buf = (buf << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((buf >> bits) & 0xff);
+    }
+  }
+  return out;
+}
+
+function kkUtf8Text(bytes) {
+  if (!bytes || !bytes.length) return '';
+  try {
+    if (typeof TextDecoder === 'function') {
+      return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
+    }
+  } catch (e) { /* 回落到手动解码 */ }
+  var out = '';
+  var i = 0;
+  while (i < bytes.length) {
+    var c = bytes[i++];
+    if (c < 0x80) { out += String.fromCharCode(c); continue; }
+    var extra = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+    if (!extra) { out += '\ufffd'; continue; }
+    var cp = extra === 3 ? c & 0x07 : extra === 2 ? c & 0x0f : c & 0x1f;
+    for (var k = 0; k < extra; k++) {
+      var b = bytes[i++];
+      if (b === undefined) { cp = 0xfffd; break; }
+      cp = (cp << 6) | (b & 0x3f);
+    }
+    if (cp < 0x10000) {
+      out += String.fromCharCode(cp);
+    } else {
+      cp -= 0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    }
+  }
+  return out;
+}
+
+// 宿主未解压 gzip 时，utf8.decode(allowMalformed) 会产出大量 U+FFFD。
+// 本站首页强制 gzip（Accept-Encoding: identity 也照发），所以这个分支是必需路径。
+function kkLooksGarbled(body) {
+  return typeof body === 'string' && body.length > 0 && body.indexOf('\ufffd') >= 0;
+}
+
+function kkCloneOpts(opts) {
+  var out = {};
+  for (var k in opts) {
+    if (Object.prototype.hasOwnProperty.call(opts, k)) out[k] = opts[k];
+  }
+  return out;
+}
+
+// 取原始字节并以 DecompressionStream 解 gzip；不支持的环境返回空串。
+async function kkFetchGzip(url, opts) {
+  var fn = kkHostFn();
+  if (!fn) return '';
+  var o = kkCloneOpts(opts);
+  o.buffer = 2;
+  o.timeout = kkWait(o.timeout || KK_TIMEOUT);
+  if (!o.timeout) return '';
+  var raw = null;
+  try {
+    raw = await fn(url, o);
+  } catch (e) {
+    return '';
+  }
+  var b64 = '';
+  if (raw && typeof raw === 'object') {
+    if (typeof raw.content === 'string') b64 = raw.content;
+    else if (typeof raw.body === 'string') b64 = raw.body;
+  } else if (typeof raw === 'string') {
+    b64 = raw;
+  }
+  var bytes = kkBase64Bytes(b64);
+  if (!bytes || bytes.length < 3) return '';
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    if (typeof DecompressionStream !== 'function' ||
+        typeof Blob !== 'function' || typeof Response !== 'function') {
+      return '';
+    }
+    try {
+      var ds = new DecompressionStream('gzip');
+      var stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(ds);
+      var buf = await new Response(stream).arrayBuffer();
+      return kkUtf8Text(Array.prototype.slice.call(new Uint8Array(buf)));
+    } catch (e) {
+      return '';
+    }
+  }
+  return kkUtf8Text(bytes);
+}
+
 async function kkFetch(url, init) {
   var fn = kkHostFn();
   if (!fn) return { code: 0, body: '' };
@@ -120,7 +238,9 @@ async function kkFetch(url, init) {
     || 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || KK_TIMEOUT;
+  var wait = kkWait(opts.timeout || KK_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(url, opts);
@@ -136,7 +256,13 @@ async function kkFetch(url, init) {
     else if (typeof raw.body === 'string') raw = raw.body;
     else raw = '';
   }
-  return { code: code, body: typeof raw === 'string' ? raw : '' };
+  var body = typeof raw === 'string' ? raw : '';
+  if (kkLooksGarbled(body)) {
+    kkLog('content 疑似未解压的 gzip，按字节重取');
+    var fixed = await kkFetchGzip(url, opts);
+    if (fixed && !kkLooksGarbled(fixed)) body = fixed;
+  }
+  return { code: code, body: body };
 }
 
 function kkCollectDomains(text, out) {
@@ -422,7 +548,14 @@ async function kkHome() {
 }
 
 async function kkHomeVod() {
-  return { list: kkCards(await kkPage('/home.htm'), KK_MAX_PAGE) };
+  var html = await kkPage('/home.htm');
+  var list = kkCards(html, KK_MAX_PAGE);
+  if (!list.length) {
+    // 首页 home.htm 常被强制 gzip；分类页 /htms/listN/1.htm 实测是明文，可作兜底。
+    var alt = kkCards(await kkPage('/htms/list26/1.htm'), KK_MAX_PAGE);
+    if (alt.length) list = alt;
+  }
+  return { list: list };
 }
 
 async function kkCategory(tid, pg) {
@@ -525,13 +658,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return kkToString(await kkHome()); }
+async function homeContent(filter) { kkBegin(); return kkToString(await kkHome()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return kkToString(await kkHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return kkToString(await kkCategory(tid, pg)); }
-async function detailContent(ids) { return kkToString(await kkDetail(ids)); }
-async function searchContent(wd, quick, pg) { return kkToString(await kkSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return kkToString(await kkPlay(id)); }
+async function homeVod() { kkBegin(); return kkToString(await kkHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { kkBegin(); return kkToString(await kkCategory(tid, pg)); }
+async function detailContent(ids) { kkBegin(); return kkToString(await kkDetail(ids)); }
+async function searchContent(wd, quick, pg) { kkBegin(); return kkToString(await kkSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { kkBegin(); return kkToString(await kkPlay(id)); }
 
 function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 function detail(ids) { return detailContent(ids); }

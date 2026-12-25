@@ -8,9 +8,13 @@
  * 付费分集只做标注（can_play=false → 标签带「付费」），取流时上游 403 如实上报，不做绕过。
  */
 
-var BW_VERSION = '1.2.0';
-// 桌面端单次调用预算 12s；接口实测 0.3–0.8s，单请求 3s 足够。
-var BW_TIMEOUT = 3000;
+var BW_VERSION = '1.2.1';
+// 桌面端单次调用预算 12s；接口实测 0.3–0.8s，但 7 条镜像线路经常只剩个别可用。
+// 单请求放宽到 5s，改用「每批并发 3 路取先成功」，并用 BW_BUDGET 兜住整次调用。
+var BW_TIMEOUT = 5000;
+var BW_BUDGET = 10500;
+var BW_DEAD = 0;
+var BW_BATCH = 3;
 var BW_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 var BW_MAIN = '香蕉短剧';
@@ -49,6 +53,17 @@ function bwLog(msg) {
   } catch (e) { /* 忽略 */ }
 }
 
+function bwNow() { return (new Date()).getTime(); }
+
+function bwBegin() { BW_DEAD = bwNow() + BW_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function bwWait(want) {
+  var left = BW_DEAD ? BW_DEAD - bwNow() : BW_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
+
 function bwClip(value, max) {
   if (value === undefined || value === null) return '';
   var text = String(value).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
@@ -79,45 +94,86 @@ function bwHostFn() {
   return fn;
 }
 
-// 7 条线路互为镜像：从当前线路开始逐个试，成功即记住该线路。
+// 7 条线路互为镜像。逐条串行最坏 7 x timeout 必然超预算，
+// 这里每批并发 3 路、取最先拿到非空 body 的一路，批间受 BW_BUDGET 约束。
+async function bwOnce(fn, host, path, init, wait) {
+  var opts0 = init || {};
+  var headers0 = opts0.headers || {};
+  var opts = {
+    method: opts0.method || 'GET',
+    timeout: wait,
+    headers: {
+      'User-Agent': BW_UA,
+      Accept: headers0.Accept || 'application/json',
+      Referer: host + '/'
+    }
+  };
+  if (headers0['Content-Type']) opts.headers['Content-Type'] = headers0['Content-Type'];
+  if (headers0.Authorization) opts.headers.Authorization = headers0.Authorization;
+  if (opts0.body !== undefined && opts0.body !== null) opts.body = opts0.body;
+  var raw = null;
+  try {
+    raw = await fn(host + path, opts);
+  } catch (e) {
+    return { code: 0, body: '' };
+  }
+  var code = 0;
+  var body = '';
+  if (raw && typeof raw === 'object') {
+    var n = Number(raw.code);
+    code = isFinite(n) ? n : 0;
+    if (typeof raw.content === 'string') body = raw.content;
+    else if (typeof raw.body === 'string') body = raw.body;
+  } else if (typeof raw === 'string') {
+    body = raw;
+  }
+  return { code: code, body: body };
+}
+
+// 批内竞速：第一个非空 body 直接胜出，其余请求不再等待结果。
+function bwFirst(list) {
+  return new Promise(function (resolve) {
+    var left = list.length;
+    var settled = false;
+    function finish(hit) {
+      if (settled) return;
+      settled = true;
+      resolve(hit);
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (item) {
+        item.p.then(function (res) {
+          if (!settled && res && res.body) {
+            finish({ idx: item.idx, code: res.code, body: res.body });
+            return;
+          }
+          left -= 1;
+          if (left === 0) finish(null);
+        }, function () {
+          left -= 1;
+          if (left === 0) finish(null);
+        });
+      })(list[i]);
+    }
+  });
+}
+
 async function bwFetch(path, init) {
   var fn = bwHostFn();
   if (!fn) return { code: 0, body: '' };
-  var opts0 = init || {};
-  var headers0 = opts0.headers || {};
-  for (var i = 0; i < BW_HOSTS.length; i++) {
-    var idx = (BW_HOST_INDEX + i) % BW_HOSTS.length;
-    var opts = {
-      method: opts0.method || 'GET',
-      timeout: opts0.timeout || BW_TIMEOUT,
-      headers: {
-        'User-Agent': BW_UA,
-        Accept: headers0.Accept || 'application/json',
-        Referer: BW_HOSTS[idx] + '/'
-      }
-    };
-    if (headers0['Content-Type']) opts.headers['Content-Type'] = headers0['Content-Type'];
-    if (headers0.Authorization) opts.headers.Authorization = headers0.Authorization;
-    if (opts0.body !== undefined && opts0.body !== null) opts.body = opts0.body;
-    var raw = null;
-    try {
-      raw = await fn(BW_HOSTS[idx] + path, opts);
-    } catch (e) {
-      raw = null;
+  var attempted = 0;
+  while (attempted < BW_HOSTS.length) {
+    var wait = bwWait();
+    if (!wait) break;
+    var batch = [];
+    for (var i = 0; i < BW_BATCH && attempted < BW_HOSTS.length; i++, attempted++) {
+      var idx = (BW_HOST_INDEX + attempted) % BW_HOSTS.length;
+      batch.push({ idx: idx, p: bwOnce(fn, BW_HOSTS[idx], path, init, wait) });
     }
-    var code = 0;
-    var body = '';
-    if (raw && typeof raw === 'object') {
-      var n = Number(raw.code);
-      code = isFinite(n) ? n : 0;
-      if (typeof raw.content === 'string') body = raw.content;
-      else if (typeof raw.body === 'string') body = raw.body;
-    } else if (typeof raw === 'string') {
-      body = raw;
-    }
-    if (body) {
-      BW_HOST_INDEX = idx;
-      return { code: code, body: body };
+    var hit = await bwFirst(batch);
+    if (hit) {
+      BW_HOST_INDEX = hit.idx;
+      return { code: hit.code, body: hit.body };
     }
   }
   return { code: 0, body: '' };
@@ -447,13 +503,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return bwToString(bwHome()); }
+async function homeContent(filter) { bwBegin(); return bwToString(bwHome()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return bwToString(await bwHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return bwToString(await bwCategory(tid, pg)); }
-async function detailContent(ids) { return bwToString(await bwDetail(ids)); }
-async function searchContent(wd, quick, pg) { return bwToString(await bwSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return bwToString(await bwPlay(id)); }
+async function homeVod() { bwBegin(); return bwToString(await bwHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { bwBegin(); return bwToString(await bwCategory(tid, pg)); }
+async function detailContent(ids) { bwBegin(); return bwToString(await bwDetail(ids)); }
+async function searchContent(wd, quick, pg) { bwBegin(); return bwToString(await bwSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { bwBegin(); return bwToString(await bwPlay(id)); }
 
 async function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 async function detail(ids) { return detailContent(ids); }

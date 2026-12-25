@@ -1,17 +1,22 @@
 /**
  * 橙果短剧 — MarcoMovie 桌面端 preview 脚本源（preview 订阅通道专用）
  *
- * 与 chengguo-win.js 的差异：单请求超时 7s、首页并发双路取先成功（慢网络下不空列表）。
+ * 与 chengguo-win.js 的差异：单请求超时 8s、单方法预算 11s（慢网络下不空列表）。
  *
  * 桌面端 req 是 async，返回 Promise<{code,url,headers,content}>（js_source_host.dart:1034），
  * 宿主会 await 脚本方法的返回值，因此这里全部 async/await。
  * 站点结构与页面字段说明见 chengguo-spider.js（Android 同步版）。
  */
 
-var CG_VERSION = '1.2.1';
-var CG_ORIGIN = 'https://chengguodj.com';
-// preview：单请求超时放宽到 7s，配合并发双路抵消上游抖动。
-var CG_TIMEOUT = 7000;
+var CG_VERSION = '1.2.2';
+// 主域 chengguodj.com 实测首页 8~22s（同一份 312KB SSR 页面，常见直接超时）；
+// m 子域是同一后端的移动版，首页 2.8s、分类 1.9~4.5s、详情 2.1~3.4s、播放 2.2~2.3s，
+// Nuxt 数据结构与主域一致，因此默认走 m 子域。
+var CG_ORIGIN = 'https://m.chengguodj.com';
+// 桌面端单次调用预算 12s；单请求 5s + 并发双路（同 URL 冗余重试）+ BT_BUDGET 兜底。
+var CG_TIMEOUT = 8000;
+var CG_BUDGET = 11000;
+var CG_DEAD = 0;
 var CG_HOME_TTL = 120000;
 var CG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -40,6 +45,15 @@ function cgLog(msg) {
 }
 
 function cgNow() { return (new Date()).getTime(); }
+
+function cgBegin() { CG_DEAD = cgNow() + CG_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function cgWait(want) {
+  var left = CG_DEAD ? CG_DEAD - cgNow() : CG_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
 
 function cgClip(value, max) {
   if (value === undefined || value === null) return '';
@@ -81,7 +95,9 @@ async function cgFetch(url, init) {
   headers.Accept = headers.Accept || 'text/html,application/xhtml+xml';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || CG_TIMEOUT;
+  var wait = cgWait(opts.timeout || CG_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(url, opts);
@@ -100,9 +116,8 @@ async function cgFetch(url, init) {
   return { code: code, body: typeof raw === 'string' ? raw : '' };
 }
 
-// preview：上游首页约 312KB，实测单次 6.5~7.7s 且约一半请求直接超时。
-// 旧的「单请求 3s + 串行 3 次」在慢网络下必然连续被掐断 -> 空列表。
-// 这里并发发 2 个相同请求，谁先拿到非空 body 就用谁，最坏仍是 1 个 CG_TIMEOUT。
+// 上游首页约 312KB，慢网络下单次可能 6~7s，且约一半请求直接超时。
+// 并发发 2 路取先成功者，最多 2 轮；总耗时仍由 CG_BUDGET 兜底。
 function cgFirstBody(path) {
   return new Promise(function (resolve) {
     var total = 2;
@@ -128,9 +143,9 @@ function cgFirstBody(path) {
   });
 }
 
-// preview：并发 2 路取先成功，最多 2 轮；最坏 2 x CG_TIMEOUT = 14s。
 async function cgPage(path) {
   for (var round = 0; round < 2; round++) {
+    if (!cgWait(CG_TIMEOUT)) break;
     var body = await cgFirstBody(path);
     if (body) return body;
   }
@@ -482,13 +497,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return cgToString(await cgHome()); }
+async function homeContent(filter) { cgBegin(); return cgToString(await cgHome()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return cgToString(await cgHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return cgToString(await cgCategory(tid, pg)); }
-async function detailContent(ids) { return cgToString(await cgDetail(ids)); }
-async function searchContent(wd, quick, pg) { return cgToString(await cgSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return cgToString(await cgPlay(id)); }
+async function homeVod() { cgBegin(); return cgToString(await cgHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { cgBegin(); return cgToString(await cgCategory(tid, pg)); }
+async function detailContent(ids) { cgBegin(); return cgToString(await cgDetail(ids)); }
+async function searchContent(wd, quick, pg) { cgBegin(); return cgToString(await cgSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { cgBegin(); return cgToString(await cgPlay(id)); }
 
 async function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 async function detail(ids) { return detailContent(ids); }

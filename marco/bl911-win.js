@@ -6,12 +6,16 @@
  * 站点结构与选择器说明见 bl911-spider.js（Android 同步版）。
  */
 
-var BT_VERSION = '1.2.0';
-var BT_ORIGIN = 'https://blw66.com';
-var BT_FALLBACK = 'https://d9altmxkp5q0i.cloudfront.net';
-// 桌面端单次调用预算 12s；主线路失败会再试备用，单次 3s。
-var BT_TIMEOUT = 3000;
-var BT_FALLBACK_TIMEOUT = 4000;
+var BT_VERSION = '1.2.1';
+var BT_ORIGIN = 'https://d9altmxkp5q0i.cloudfront.net';
+var BT_FALLBACK = 'https://blw66.com';
+// 主域 blw66.com 在本机多次实测直接 URLError/12s 超时（能返回时还常是政府反诈拦截页），
+// CloudFront 是完整镜像且 2.2~2.3s / 303KB，故默认走镜像、主域降为备用线路。
+// 桌面端单次调用预算 12s；单请求 5s，BT_BUDGET 兜住整次调用，超预算就降级为空而不是整体失败。
+var BT_TIMEOUT = 5000;
+var BT_FALLBACK_TIMEOUT = 5000;
+var BT_BUDGET = 10500;
+var BT_DEAD = 0;
 var BT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 var BT_MAIN = '911爆料网';
@@ -58,6 +62,17 @@ function btLog(msg) {
   try {
     if (typeof log === 'function') log('[911] ' + msg);
   } catch (e) { /* 忽略 */ }
+}
+
+function btNow() { return (new Date()).getTime(); }
+
+function btBegin() { BT_DEAD = btNow() + BT_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function btWait(want) {
+  var left = BT_DEAD ? BT_DEAD - btNow() : BT_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
 }
 
 function btClip(value, max) {
@@ -118,11 +133,15 @@ async function btFetch(url, init) {
   var opts = init || {};
   var headers = opts.headers || {};
   headers['User-Agent'] = headers['User-Agent'] || BT_UA;
-  headers['Referer'] = headers['Referer'] || 'https://blw66.com/';
+  // 默认线路与备用线路不同域，Referer 跟随本次请求的 origin，避免跨域被拒。
+  var ref = /^(https?:\/\/[^\/]+)/.exec(String(url));
+  headers['Referer'] = headers['Referer'] || (ref ? ref[1] + '/' : BT_ORIGIN + '/');
   headers.Accept = headers.Accept || 'text/html,application/xhtml+xml';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || BT_TIMEOUT;
+  var wait = btWait(opts.timeout || BT_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(url, opts);
@@ -141,13 +160,20 @@ async function btFetch(url, init) {
   return { code: code, body: typeof raw === 'string' ? raw : '' };
 }
 
+// 主域曾返回政府反诈拦截页（200 + 无列表 HTML），只判断 body 非空会把它当正常页，
+// 结果是空列表且永远不切备用线路。这里要求正文出现站点自身的结构标记。
+function btPageOk(html) {
+  if (!html) return false;
+  return /post-card-|post-title|page-navigator|dplayer/.test(html);
+}
+
 async function btPage(path) {
   var res = await btFetch(BT_ORIGIN + path);
-  if (res.body) return res.body;
+  if (btPageOk(res.body)) return res.body;
   if (!BT_FALLBACK_TRIED && BT_FALLBACK && BT_ORIGIN !== BT_FALLBACK) {
     BT_FALLBACK_TRIED = true;
     res = await btFetch(BT_FALLBACK + path, { timeout: BT_FALLBACK_TIMEOUT });
-    if (res.body) {
+    if (btPageOk(res.body)) {
       BT_ORIGIN = BT_FALLBACK;
       btLog('切换备用线路 ' + BT_ORIGIN);
       return res.body;
@@ -382,7 +408,7 @@ async function btPlay(id) {
     parse: 0,
     jx: 0,
     url: chosen.url,
-    header: { 'User-Agent': BT_UA, 'Referer': 'https://blw66.com/' }
+    header: { 'User-Agent': BT_UA, 'Referer': BT_ORIGIN + '/' }
   };
 }
 
@@ -463,13 +489,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return btToString(btHome()); }
+async function homeContent(filter) { btBegin(); return btToString(btHome()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return btToString(await btHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return btToString(await btCategory(tid, pg)); }
-async function detailContent(ids) { return btToString(await btDetail(ids)); }
-async function searchContent(wd, quick, pg) { return btToString(await btSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return btToString(await btPlay(id)); }
+async function homeVod() { btBegin(); return btToString(await btHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { btBegin(); return btToString(await btCategory(tid, pg)); }
+async function detailContent(ids) { btBegin(); return btToString(await btDetail(ids)); }
+async function searchContent(wd, quick, pg) { btBegin(); return btToString(await btSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { btBegin(); return btToString(await btPlay(id)); }
 
 function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 function detail(ids) { return detailContent(ids); }

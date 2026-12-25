@@ -16,10 +16,12 @@
  */
 
 var BT_VERSION = '1.0.0';
-var BT_ORIGIN = 'https://blw66.com';
-var BT_FALLBACK = 'https://d9altmxkp5q0i.cloudfront.net';
+var BT_ORIGIN = 'https://d9altmxkp5q0i.cloudfront.net';
+var BT_FALLBACK = 'https://blw66.com';
+// 主域 blw66.com 实测直接连不上，能返回时还常是政府反诈拦截页；CloudFront 是完整镜像
+// （2.2s / 303KB），因此默认走镜像、主域降为备用线路。
 // 主线路失败后会再试一次备用线路，两次请求要在同步预算内。
-var BT_TIMEOUT = 3000;
+var BT_TIMEOUT = 5000;
 var BT_FALLBACK_TIMEOUT = 5000;
 var BT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -127,7 +129,9 @@ function btFetch(url, init) {
   var opts = init || {};
   var headers = opts.headers || {};
   headers['User-Agent'] = headers['User-Agent'] || BT_UA;
-  headers['Referer'] = headers['Referer'] || 'https://blw66.com/';
+  // 默认线路与备用线路不同域，Referer 跟随本次请求的 origin，避免跨域被拒。
+  var ref = /^(https?:\/\/[^\/]+)/.exec(String(url));
+  headers['Referer'] = headers['Referer'] || (ref ? ref[1] + '/' : BT_ORIGIN + '/');
   headers.Accept = headers.Accept || 'text/html,application/xhtml+xml';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
@@ -150,14 +154,21 @@ function btFetch(url, init) {
   return { code: code, body: typeof raw === 'string' ? raw : '' };
 }
 
-// 主线路失败后切换备用 CloudFront 域名，并记住可用线路。
+// 主域曾返回政府反诈拦截页（200 + 无列表 HTML），只判断 body 非空会把它当正常页，
+// 结果是空列表且永远不切备用线路。这里要求正文出现站点自身的结构标记。
+function btPageOk(html) {
+  if (!html) return false;
+  return /post-card-|post-title|page-navigator|dplayer/.test(html);
+}
+
+// 主线路失败或返回拦截页时切换备用域名，并记住可用线路。
 function btPage(path) {
   var res = btFetch(BT_ORIGIN + path);
-  if (res.body) return res.body;
+  if (btPageOk(res.body)) return res.body;
   if (!BT_FALLBACK_TRIED && BT_FALLBACK && BT_ORIGIN !== BT_FALLBACK) {
     BT_FALLBACK_TRIED = true;
     res = btFetch(BT_FALLBACK + path, { timeout: BT_FALLBACK_TIMEOUT });
-    if (res.body) {
+    if (btPageOk(res.body)) {
       BT_ORIGIN = BT_FALLBACK;
       btLog('切换备用线路 ' + BT_ORIGIN);
       return res.body;
@@ -392,7 +403,7 @@ function btPlay(id) {
     parse: 0,
     jx: 0,
     url: chosen.url,
-    header: { 'User-Agent': BT_UA, 'Referer': 'https://blw66.com/' }
+    header: { 'User-Agent': BT_UA, 'Referer': BT_ORIGIN + '/' }
   };
 }
 

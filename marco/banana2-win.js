@@ -15,10 +15,12 @@
  * 宿主会 await 脚本方法的返回值，因此这里全部 async/await。
  */
 
-var W2_VERSION = '1.2.0';
+var W2_VERSION = '1.2.1';
 var W2_ORIGIN = 'https://xjduanju.com';
 var W2_IMG = 'https://cdn.kubokjcdn.com';
-var W2_TIMEOUT = 3000;
+var W2_TIMEOUT = 5000;
+var W2_BUDGET = 10500;
+var W2_DEAD = 0;
 var W2_HOME_TTL = 120000;
 var W2_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -56,6 +58,15 @@ function w2Log(msg) {
 
 function w2Now() { return (new Date()).getTime(); }
 
+function w2Begin() { W2_DEAD = w2Now() + W2_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function w2Wait(want) {
+  var left = W2_DEAD ? W2_DEAD - w2Now() : W2_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
+
 function w2HostFn() {
   var fn = null;
   try {
@@ -75,9 +86,11 @@ async function w2Fetch(path, init) {
   var opts0 = init || {};
   var headers0 = opts0.headers || {};
   var url = /^https?:\/\//i.test(path) ? path : W2_ORIGIN + path;
+  var wait = w2Wait(opts0.timeout || W2_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
   var opts = {
     method: opts0.method || 'GET',
-    timeout: opts0.timeout || W2_TIMEOUT,
+    timeout: wait,
     headers: {
       'User-Agent': W2_UA,
       Accept: headers0.Accept || 'text/html,application/xhtml+xml',
@@ -637,13 +650,13 @@ function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return w2ToString(w2Home()); }
+async function homeContent(filter) { w2Begin(); return w2ToString(w2Home()); }
 async function home(filter) { return homeContent(filter); }
-async function homeVod() { return w2ToString(await w2HomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return w2ToString(await w2Category(tid, pg)); }
-async function detailContent(ids) { return w2ToString(await w2Detail(ids)); }
-async function searchContent(wd, quick, pg) { return w2ToString(await w2Search(wd, quick, pg)); }
-async function playerContent(flag, id) { return w2ToString(await w2Play(id)); }
+async function homeVod() { w2Begin(); return w2ToString(await w2HomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { w2Begin(); return w2ToString(await w2Category(tid, pg)); }
+async function detailContent(ids) { w2Begin(); return w2ToString(await w2Detail(ids)); }
+async function searchContent(wd, quick, pg) { w2Begin(); return w2ToString(await w2Search(wd, quick, pg)); }
+async function playerContent(flag, id) { w2Begin(); return w2ToString(await w2Play(id)); }
 
 async function category(tid, pg, filter, extend) { return categoryContent(tid, pg, filter, extend); }
 async function detail(ids) { return detailContent(ids); }

@@ -6,10 +6,13 @@
  * 接口说明见 lvguo-spider.js（Android 同步版）。
  */
 
-var LV_VERSION = '1.2.0';
+var LV_VERSION = '1.2.1';
 var LV_ORIGIN = 'https://www.lvguodj.com';
-// 桌面端单次调用预算 12s；取流要连发 token + play-url 两次请求，单次 3s 足够。
-var LV_TIMEOUT = 3000;
+// 桌面端单次调用预算 12s；取流要连发 token + play-url 两次请求。
+// 单请求 3s 对抖动源太紧，放宽到 5s；LV_BUDGET 兜住整次调用，超预算就降级为空而不是整体失败。
+var LV_TIMEOUT = 5000;
+var LV_BUDGET = 10500;
+var LV_DEAD = 0;
 var LV_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 var LV_MAIN = '绿果短剧';
@@ -34,6 +37,15 @@ function lvLog(msg) {
 }
 
 function lvNow() { return (new Date()).getTime(); }
+
+function lvBegin() { LV_DEAD = lvNow() + LV_BUDGET; }
+
+// 剩余预算内可等待的时间；不足 500ms 直接放弃，别再发新请求。
+function lvWait(want) {
+  var left = LV_DEAD ? LV_DEAD - lvNow() : LV_BUDGET;
+  var cap = want && want < left ? want : left;
+  return cap >= 500 ? cap : 0;
+}
 
 function lvText(value, max) {
   if (value === undefined || value === null) return '';
@@ -141,7 +153,9 @@ async function lvRaw(path, init) {
   headers.Accept = headers.Accept || 'application/json';
   opts.headers = headers;
   opts.method = opts.method || 'GET';
-  opts.timeout = opts.timeout || LV_TIMEOUT;
+  var wait = lvWait(opts.timeout || LV_TIMEOUT);
+  if (!wait) return { code: 0, body: '' };
+  opts.timeout = wait;
   var raw = null;
   try {
     raw = await fn(LV_ORIGIN + path, opts);
@@ -458,13 +472,13 @@ async function init(cfg) {
   return '';
 }
 
-async function homeContent(filter) { return lvToString(await lvHome()); }
+async function homeContent(filter) { lvBegin(); return lvToString(await lvHome()); }
 async function home(filter) { return await homeContent(filter); }
-async function homeVod() { return lvToString(await lvHomeVod()); }
-async function categoryContent(tid, pg, filter, extend) { return lvToString(await lvCategory(tid, pg)); }
-async function detailContent(ids) { return lvToString(await lvDetail(ids)); }
-async function searchContent(wd, quick, pg) { return lvToString(await lvSearch(wd, quick, pg)); }
-async function playerContent(flag, id) { return lvToString(await lvPlay(id)); }
+async function homeVod() { lvBegin(); return lvToString(await lvHomeVod()); }
+async function categoryContent(tid, pg, filter, extend) { lvBegin(); return lvToString(await lvCategory(tid, pg)); }
+async function detailContent(ids) { lvBegin(); return lvToString(await lvDetail(ids)); }
+async function searchContent(wd, quick, pg) { lvBegin(); return lvToString(await lvSearch(wd, quick, pg)); }
+async function playerContent(flag, id) { lvBegin(); return lvToString(await lvPlay(id)); }
 
 async function category(tid, pg, filter, extend) { return await categoryContent(tid, pg, filter, extend); }
 async function detail(ids) { return await detailContent(ids); }

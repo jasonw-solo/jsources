@@ -45,7 +45,7 @@
       "key": "chengguo",
       "name": "橙果短剧",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/chengguo-win.js?v=1.2.0",
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/chengguo-preview.js?v=1.2.1",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,

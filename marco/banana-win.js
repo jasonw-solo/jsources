@@ -8,7 +8,7 @@
  * 付费分集只做标注（can_play=false → 标签带「付费」），取流时上游 403 如实上报，不做绕过。
  */
 
-var BW_VERSION = '1.0.0';
+var BW_VERSION = '1.2.0';
 // 桌面端单次调用预算 12s；接口实测 0.3–0.8s，单请求 3s 足够。
 var BW_TIMEOUT = 3000;
 var BW_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'

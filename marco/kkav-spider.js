@@ -30,7 +30,6 @@ var KK_CACHE_TTL = 300000;
 var KK_CONF = null;
 var KK_CONF_AT = 0;
 var KK_CONF_ORIGIN = '';
-var KK_JUMP_TRIED = false;
 
 var KK_GLOBAL = typeof globalThis !== 'undefined'
   ? globalThis
@@ -176,29 +175,54 @@ function kkJumpDomains(html) {
   return out;
 }
 
-function kkResolveJump() {
-  var res = kkFetch(KK_ENTRY);
-  var html = res.body;
-  if (!html) return false;
-  if (/LockDomain\s*=\s*window\.location\.hostname/i.test(html)) return false;
-  var domains = kkJumpDomains(html);
-  if (!domains.length) return false;
-  KK_ORIGIN = 'https://www.' + domains[0];
-  kkLog('切换跳板域名 ' + KK_ORIGIN);
-  return true;
+// 站群失效时返回的是一个只有 url2.push + location.href 的纯跳转页（约 2KB）。
+// 只判断 body 是否为空会把跳转页当正常页面返回，列表就全是空的（2026-12 首页即如此）。
+function kkIsJumpPage(html) {
+  var text = String(html || '');
+  if (!text) return false;
+  if (/decodeURIComponent\(\s*['"]url2/i.test(text)) return true;
+  if (/var\s+url2\s*=\s*new\s+Array/.test(text)) return true;
+  if (/LockDomain\s*=\s*window\.location\.hostname/i.test(text)) return true;
+  return false;
 }
 
-// 统一入口：失败一次后尝试解析跳板域名，再重试一次。
-function kkPage(path) {
-  var res = kkFetch(KK_ORIGIN + path);
-  if (res.body) return res.body;
-  if (!KK_JUMP_TRIED) {
-    KK_JUMP_TRIED = true;
-    if (kkResolveJump()) {
-      return kkFetch(KK_ORIGIN + path).body;
+function kkJumpOrigins(html) {
+  var domains = kkJumpDomains(html);
+  var out = [];
+  for (var i = 0; i < domains.length; i++) {
+    var origin = 'https://www.' + domains[i];
+    if (out.indexOf(origin) === -1) out.push(origin);
+  }
+  return out;
+}
+
+// 依次尝试：本次拿到的跳转页 → 发布页。谁给出真页面就切到谁。
+function kkFollowJump(html, path) {
+  var origins = kkJumpOrigins(html);
+  var fallback = kkJumpOrigins(kkFetch(KK_ENTRY).body);
+  for (var i = 0; i < fallback.length; i++) {
+    if (origins.indexOf(fallback[i]) === -1) origins.push(fallback[i]);
+  }
+  for (var j = 0; j < origins.length; j++) {
+    var origin = origins[j];
+    var body = kkFetch(origin + path).body;
+    if (body && !kkIsJumpPage(body)) {
+      if (KK_ORIGIN !== origin) {
+        KK_ORIGIN = origin;
+        KK_CONF = null;
+        kkLog('切换域名 ' + origin);
+      }
+      return body;
     }
   }
   return '';
+}
+
+// 统一入口：拿到跳转页就解析跳板域名再重试。
+function kkPage(path) {
+  var html = kkFetch(KK_ORIGIN + path).body;
+  if (html && !kkIsJumpPage(html)) return html;
+  return kkFollowJump(html, path);
 }
 
 // config.js 是凯撒位移 3 位的混淆脚本，HLS / 图床 / MP4 主机都写在里面。
@@ -495,7 +519,6 @@ function kkUseHost(host) {
   if (typeof host === 'string' && /^https:\/\//i.test(host)) {
     KK_ORIGIN = host.replace(/\/+$/, '');
     KK_CONF = null;
-    KK_JUMP_TRIED = false;
     return true;
   }
   return false;

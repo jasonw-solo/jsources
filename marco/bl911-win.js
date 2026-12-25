@@ -6,7 +6,7 @@
  * 站点结构与选择器说明见 bl911-spider.js（Android 同步版）。
  */
 
-var BT_VERSION = '1.0.0';
+var BT_VERSION = '1.2.0';
 var BT_ORIGIN = 'https://blw66.com';
 var BT_FALLBACK = 'https://d9altmxkp5q0i.cloudfront.net';
 // 桌面端单次调用预算 12s；主线路失败会再试备用，单次 3s。

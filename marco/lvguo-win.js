@@ -6,7 +6,7 @@
  * 接口说明见 lvguo-spider.js（Android 同步版）。
  */
 
-var LV_VERSION = '1.0.0';
+var LV_VERSION = '1.2.0';
 var LV_ORIGIN = 'https://www.lvguodj.com';
 // 桌面端单次调用预算 12s；取流要连发 token + play-url 两次请求，单次 3s 足够。
 var LV_TIMEOUT = 3000;

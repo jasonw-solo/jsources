@@ -15,7 +15,7 @@
  * 宿主会 await 脚本方法的返回值，因此这里全部 async/await。
  */
 
-var W2_VERSION = '1.0.0';
+var W2_VERSION = '1.2.0';
 var W2_ORIGIN = 'https://xjduanju.com';
 var W2_IMG = 'https://cdn.kubokjcdn.com';
 var W2_TIMEOUT = 3000;

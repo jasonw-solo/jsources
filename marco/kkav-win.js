@@ -6,8 +6,9 @@
  * 站点结构与选择器说明见 kkav-spider.js（Android 同步版）。
  */
 
-var KK_VERSION = '1.0.0';
-var KK_ORIGIN = 'https://www.28hcrb.com';
+var KK_VERSION = '1.2.0';
+// 站点域名按天轮换：这里放当前有效域名，失效时再从发布页的 url2.push 里自愈。
+var KK_ORIGIN = 'https://www.84xpdf.com';
 var KK_ENTRY = 'https://www.28hcrb.com/index.htm';
 var KK_TUPATH = 'https://ddd.aisheji8.com/data/';
 // 桌面端单次调用预算 12s；首页要 config.js + home.htm 两次串行，单次 3s 足够。
@@ -22,7 +23,6 @@ var KK_CACHE_TTL = 300000;
 var KK_CONF = null;
 var KK_CONF_AT = 0;
 var KK_CONF_ORIGIN = '';
-var KK_JUMP_TRIED = false;
 
 var KK_GLOBAL = typeof globalThis !== 'undefined'
   ? globalThis
@@ -166,28 +166,52 @@ function kkJumpDomains(html) {
   return out;
 }
 
-async function kkResolveJump() {
-  var res = await kkFetch(KK_ENTRY);
-  var html = res.body;
-  if (!html) return false;
-  if (/LockDomain\s*=\s*window\.location\.hostname/i.test(html)) return false;
-  var domains = kkJumpDomains(html);
-  if (!domains.length) return false;
-  KK_ORIGIN = 'https://www.' + domains[0];
-  kkLog('切换跳板域名 ' + KK_ORIGIN);
-  return true;
+// 站群失效时返回的是一个只有 url2.push + location.href 的纯跳转页（约 2KB）。
+// 只判断 body 是否为空会把跳转页当正常页面返回，列表就全是空的（2026-12 首页即如此）。
+function kkIsJumpPage(html) {
+  var text = String(html || '');
+  if (!text) return false;
+  if (/decodeURIComponent\(\s*['"]url2/i.test(text)) return true;
+  if (/var\s+url2\s*=\s*new\s+Array/.test(text)) return true;
+  if (/LockDomain\s*=\s*window\.location\.hostname/i.test(text)) return true;
+  return false;
 }
 
-async function kkPage(path) {
-  var res = await kkFetch(KK_ORIGIN + path);
-  if (res.body) return res.body;
-  if (!KK_JUMP_TRIED) {
-    KK_JUMP_TRIED = true;
-    if (await kkResolveJump()) {
-      return (await kkFetch(KK_ORIGIN + path)).body;
+function kkJumpOrigins(html) {
+  var domains = kkJumpDomains(html);
+  var out = [];
+  for (var i = 0; i < domains.length; i++) {
+    var origin = 'https://www.' + domains[i];
+    if (out.indexOf(origin) === -1) out.push(origin);
+  }
+  return out;
+}
+
+async function kkFollowJump(html, path) {
+  var origins = kkJumpOrigins(html);
+  var fallback = kkJumpOrigins((await kkFetch(KK_ENTRY)).body);
+  for (var i = 0; i < fallback.length; i++) {
+    if (origins.indexOf(fallback[i]) === -1) origins.push(fallback[i]);
+  }
+  for (var j = 0; j < origins.length; j++) {
+    var origin = origins[j];
+    var body = (await kkFetch(origin + path)).body;
+    if (body && !kkIsJumpPage(body)) {
+      if (KK_ORIGIN !== origin) {
+        KK_ORIGIN = origin;
+        KK_CONF = null;
+        kkLog('切换域名 ' + origin);
+      }
+      return body;
     }
   }
   return '';
+}
+
+async function kkPage(path) {
+  var html = (await kkFetch(KK_ORIGIN + path)).body;
+  if (html && !kkIsJumpPage(html)) return html;
+  return kkFollowJump(html, path);
 }
 
 // config.js 是凯撒位移 3 位的混淆脚本，HLS / 图床 / MP4 主机都写在里面。
@@ -483,7 +507,6 @@ function kkUseHost(host) {
   if (typeof host === 'string' && /^https:\/\//i.test(host)) {
     KK_ORIGIN = host.replace(/\/+$/, '');
     KK_CONF = null;
-    KK_JUMP_TRIED = false;
     return true;
   }
   return false;

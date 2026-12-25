@@ -106,8 +106,13 @@ function cgFetch(url, init) {
   return { code: code, body: typeof raw === 'string' ? raw : '' };
 }
 
+// 站点偶发返回空 body（首屏单次抖动会直接空列表），最多试 3 次。
 function cgPage(path) {
-  return cgFetch(CG_ORIGIN + path).body;
+  for (var i = 0; i < 3; i++) {
+    var res = cgFetch(CG_ORIGIN + path);
+    if (res.body) return res.body;
+  }
+  return '';
 }
 
 function cgHomePage() {
@@ -180,17 +185,18 @@ function cgDataKind(v) {
   // 播放页同时带作品详情与 media，media 更具体，优先命中。
   if (v.media && typeof v.media === 'object') return 4;
   if (v.slug && cgIsArray(v.episodes)) return 3;
-  if (v.hot || v.featured || v.freshest || cgIsArray(v.channel_sections)) return 2;
-  if (cgIsArray(v.items) && v.pagination) return 1;
+  // 分类页同时带 hot 与 items，items+pagination 才是列表本身，先判定。
+  if (cgIsArray(v.items) && v.pagination) return 2;
+  if (v.hot || v.featured || v.freshest || cgIsArray(v.channel_sections)) return 1;
   return 0;
 }
 
-// 页面数据挂在 payload 某个节点下（payload[x].data）。详情页还带「相关作品」列表，
-// 因此按字段专属度排序，取最具体的一份，避免把列表页数据当成作品详情。
+// 页面数据挂在 payload 某个节点下（payload[x].data）；平铺的 payload 自身也要参与比较，
+// 否则分类页会被 payload 里的 hot 块顶掉。详情页带「相关作品」列表，按字段专属度排序。
 function cgFindData(payload) {
   if (!payload || typeof payload !== 'object') return null;
-  var best = null;
-  var bestKind = 0;
+  var best = payload;
+  var bestKind = cgDataKind(payload);
   for (var key in payload) {
     if (!Object.prototype.hasOwnProperty.call(payload, key)) continue;
     var v = payload[key];
@@ -203,7 +209,7 @@ function cgFindData(payload) {
     }
     if (bestKind === 4) break;
   }
-  return best;
+  return bestKind ? best : null;
 }
 
 function cgPayload(path) {

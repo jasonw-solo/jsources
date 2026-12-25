@@ -13,7 +13,7 @@
  * Android 用 huangguo-spider.js（同步版）。
  */
 
-var HG_VERSION = '1.1.0';
+var HG_VERSION = '1.2.0';
 var HG_HOSTS = [
   'https://thu.tsfvpxodxtk.cc',
   'https://pku.tsfvpxodxtk.cc',

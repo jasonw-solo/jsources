@@ -1,21 +1,24 @@
 export const meta = {
   id: 'chengguo.short',
   name: '橙果短剧',
-  version: '0.1.0',
+  version: '0.1.1',
   protocol: 1,
   kind: 'source',
   description: '橙果短剧站内容源（首页、频道、详情与分集播放）。',
   author: 'local',
   mature: true,
   linkDomains: [
+    'm.chengguodj.com',
     'chengguodj.com',
     'hls.ohjzmm.cn',
     'tx-vv.doudou520.online',
   ],
-  defaultHeaders: { Referer: 'https://chengguodj.com/' },
+  defaultHeaders: { Referer: 'https://m.chengguodj.com/' },
 };
 
-const ORIGIN = 'https://chengguodj.com';
+// 主域 chengguodj.com 实测首页 8~22s、常见直接超时；m 子域是同一后端的移动版，
+// 页面结构与接口一致，实测 2~4.5s（见 docs/ORIGINS.md）。
+const ORIGIN = 'https://m.chengguodj.com';
 const TIMEOUT_MS = 20000;
 const PLAYBACK_CACHE_SEC = 300;
 const MAX_TITLE = 200;
@@ -392,9 +395,9 @@ export default function (hg) {
 
       matchUrl(params) {
         const url = params && typeof params.url === 'string' ? params.url.trim() : '';
-        const play = /^https?:\/\/chengguodj\.com\/play\/([a-z0-9-]{1,128})\/(\d{1,6})(?:[/?#]|$)/i.exec(url);
+        const play = /^https?:\/\/(?:m\.)?chengguodj\.com\/play\/([a-z0-9-]{1,128})\/(\d{1,6})(?:[/?#]|$)/i.exec(url);
         if (play) return { mediaId: play[1], episodeId: play[2] };
-        const drama = /^https?:\/\/chengguodj\.com\/drama\/([a-z0-9-]{1,128})(?:[/?#]|$)/i.exec(url);
+        const drama = /^https?:\/\/(?:m\.)?chengguodj\.com\/drama\/([a-z0-9-]{1,128})(?:[/?#]|$)/i.exec(url);
         if (drama) return { mediaId: drama[1] };
         return null;
       },

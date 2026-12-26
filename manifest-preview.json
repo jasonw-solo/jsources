@@ -1,0 +1,55 @@
+{
+  "name": "HGhub 插件集（preview）",
+  "description": "预览通道：允许放未验证稳定的改动，可能随时覆盖；稳定后再并入主力清单。",
+  "plugins": [
+    {
+      "id": "huangguo.short",
+      "name": "黄果短剧",
+      "version": "0.1.6",
+      "description": "黄果短剧公开接口内容源（首页、搜索、分类、详情、分集播放）",
+      "url": "huangguo.js"
+    },
+    {
+      "id": "chengguo.short",
+      "name": "橙果短剧",
+      "version": "0.1.1",
+      "description": "橙果短剧站内容源（首页、频道、详情与分集播放）",
+      "url": "chengguo.js"
+    },
+    {
+      "id": "banana.short",
+      "name": "香蕉短剧",
+      "version": "0.1.1",
+      "description": "香蕉短剧公开接口内容源（首页推荐、免费专区、搜索、详情与分集播放）",
+      "url": "banana.js"
+    },
+    {
+      "id": "lvguo.short",
+      "name": "绿果短剧",
+      "version": "0.1.1",
+      "description": "绿果短剧公开接口内容源（首页推荐、搜索、分类、详情与分集播放）",
+      "url": "lvguo.js"
+    },
+    {
+      "id": "banana2.short",
+      "name": "香蕉短剧2",
+      "version": "0.1.2",
+      "description": "香蕉短剧2（xjduanju.com）内容源（首页、搜索、分类、详情与分集播放）",
+      "url": "banana2.js"
+    },
+    {
+      "id": "kkav.source",
+      "name": "KKAV",
+      "version": "0.1.8",
+      "description": "KKAV 短视频内容源（PC 模板站：首页分区、分类、搜索、详情与多线路播放）",
+      "url": "kkav.js"
+    },
+    {
+      "id": "bl911",
+      "name": "911爆料网",
+      "version": "1.0.3",
+      "description": "911爆料网图文资讯源（首页列表、分类、搜索、正文与文内视频、评论）。",
+      "url": "911baoliao.js"
+    }
+  ]
+}

@@ -1,13 +1,17 @@
 export const meta = {
   id: 'kkav.source',
   name: 'KKAV',
-  version: '0.1.7',
+  version: '0.1.8',
   protocol: 1,
   kind: 'source',
   description: 'KKAV 短视频内容源（PC 模板站：首页分区、分类、搜索、详情与多线路播放）。',
   author: 'local',
   mature: true,
   linkDomains: [
+    'nnss88.com',
+    'www.nnss88.com',
+    '75trfy.com',
+    'www.75trfy.com',
     '28hcrb.com',
     'www.28hcrb.com',
     'qhkjapp.com',
@@ -19,9 +23,18 @@ export const meta = {
   ],
 };
 
-// 站点域名会轮换：入口页用 window.location.hostname 生成最新域名，插件运行时解析。
-const ENTRY_URL = 'https://www.28hcrb.com/index.htm';
-const DEFAULT_ORIGIN = 'https://www.28hcrb.com';
+// 站点域名会轮换：导航页用 eval(decodeURIComponent('url2.push("域名")')) 列出当日可用站，
+// 按天轮换、同天内随机。插件运行时解析导航页，再验证 /home.htm 是否真能出列表。
+const NAV_URLS = [
+  'https://nnss88.com/',                // 永久导航页
+  'https://www.28hcrb.com/index.htm',   // 旧入口（现已同样指向导航页）
+];
+// 已确认可用的站点：导航页解析失败时逐个验证兜底。
+const KNOWN_ORIGINS = [
+  'https://www.75trfy.com',
+  'https://www.28hcrb.com',
+];
+const DEFAULT_ORIGIN = 'https://www.75trfy.com';
 const DEFAULT_TUPATH = 'https://ddd.aisheji8.com/data/';
 const TIMEOUT_MS = 20000;
 const MAX_TITLE = 200;
@@ -123,17 +136,14 @@ function currentEndpointOrigin(hg) {
   }
 }
 
-function isEntryHost(origin) {
-  return /^https?:\/\/(?:www\.)?28hcrb\.com/i.test(String(origin || ''));
+// 导航页域名本身不是站点，必须解析出真实域名后才能抓列表。
+function isNavHost(origin) {
+  return /^https?:\/\/(?:www\.)?(?:nnss88|28hcrb)\.com/i.test(String(origin || ''));
 }
 
-// 入口与主站同域时无需再解析跳板（否则每次都要多发一次发布页请求）。
-function sameOriginHost(a, b) {
-  const host = function (u) {
-    const m = /^https?:\/\/([^/]+)/i.exec(String(u || ''));
-    return m ? m[1].toLowerCase().replace(/^www\./, '') : '';
-  };
-  return host(a) !== '' && host(a) === host(b);
+function originOf(url) {
+  const m = /^(https?:\/\/[^/]+)/i.exec(String(url || ''));
+  return m ? m[1].replace(/\/+$/, '') : '';
 }
 
 function parseJumpDomains(html) {
@@ -189,18 +199,37 @@ async function fetchText(hg, url, ctx) {
   return typeof res.data === 'string' ? res.data : '';
 }
 
-async function entryOrigin(hg, ctx) {
+// 真站点判定：首页必须含列表卡片，否则说明拿到的是导航页或停站页。
+async function originUsable(hg, origin, ctx) {
   try {
-    const html = await fetchText(hg, ENTRY_URL, ctx);
-    // 发布页用 window.location.hostname 生成入口，说明页面所在域名即最新站点。
-    if (/LockDomain\s*=\s*window\.location\.hostname/i.test(html)) {
-      const m = /^(https?:\/\/[^/]+)/i.exec(ENTRY_URL);
-      if (m) return m[1];
-    }
-    const domains = parseJumpDomains(html);
-    if (domains.length) return 'https://www.' + domains[0];
+    const html = await fetchText(hg, origin + '/home.htm', ctx);
+    return /cell\s+video-listing/.test(html) || /section-content/.test(html);
   } catch (err) {
-    /* 入口不可达时回退默认域名 */
+    return false;
+  }
+}
+
+async function entryOrigin(hg, ctx) {
+  const candidates = [];
+  const add = function (origin) {
+    const norm = originOf(origin);
+    if (norm && candidates.indexOf(norm) === -1) candidates.push(norm);
+  };
+  for (const nav of NAV_URLS) {
+    try {
+      const html = await fetchText(hg, nav, ctx);
+      // 发布页用 window.location.hostname 生成入口，说明页面所在域名即最新站点。
+      if (/LockDomain\s*=\s*window\.location\.hostname/i.test(html)) add(nav);
+      const domains = parseJumpDomains(html);
+      for (const domain of domains) add('https://www.' + domain.replace(/^www\./i, ''));
+    } catch (err) {
+      /* 导航页不可达时继续下一个 */
+    }
+    if (candidates.length) break;
+  }
+  for (const origin of KNOWN_ORIGINS) add(origin);
+  for (const origin of candidates) {
+    if (await originUsable(hg, origin, ctx)) return origin;
   }
   return DEFAULT_ORIGIN;
 }
@@ -208,7 +237,8 @@ async function entryOrigin(hg, ctx) {
 async function resolveOrigin(hg, ctx) {
   if (resolvedOrigin) return resolvedOrigin;
   const endpoint = currentEndpointOrigin(hg);
-  if (endpoint && (!isEntryHost(endpoint) || sameOriginHost(endpoint, DEFAULT_ORIGIN))) {
+  // 用户指定的是真实站点（非导航页）时直接用；导航页域名必须解析出真实站点。
+  if (endpoint && !isNavHost(endpoint)) {
     resolvedOrigin = endpoint;
     return resolvedOrigin;
   }
@@ -654,7 +684,7 @@ export default function (hg) {
     endpoints: {
       list() {
         return [
-          { id: 'main', label: '主站 28hcrb.com', url: DEFAULT_ORIGIN },
+          { id: 'main', label: '主站（自动解析）', url: DEFAULT_ORIGIN },
         ];
       },
     },

@@ -2,7 +2,7 @@
  * 黄果短剧 — MarcoMovie 桌面端 preview 脚本源（preview 订阅通道专用）
  *
  * 与 huangguo-win.js 的差异：单请求超时 8s、单方法预算 11s，首页多一个
- * 「宿主诊断」分类（验证 req 字节保真 / data URI / JS 引擎能力）。
+ * 「宿主诊断」分类（验证 buffer:2 字节保真 / vod_pic 渲染 / JS 引擎能力）。
  *
  * 与 huangguo-spider.js 的区别（2026-12-24 在 MarcoMovie 源码核实）：
  *   flutter/lib/core/js_source_host.dart:1034
@@ -16,7 +16,7 @@
  * Android 用 huangguo-spider.js（同步版）。
  */
 
-var HG_VERSION = '1.2.3';
+var HG_VERSION = '1.2.4';
 // 线路取自发布页 https://huang-guo.pages.dev/ 的 publish.js：19 个子域 x 2 个主域 + 2 条 CloudFront。
 // 发布页写明不保证每条都通，但域名会轮换，所以全部内置：默认从第 1 条起分批竞速，
 // 用户也可以用 ext.host 指定任意一条（指定的排到首位，其余保留兜底）。
@@ -542,42 +542,17 @@ async function play(flag, id, vip) {
 
 /* ===== preview 通道专用：宿主能力诊断（huangguo-win.js 不包含这段） ===== */
 
-// 下面四项决定「详情页补封面」方案能否落地，点进首页「宿主诊断」分类即可看到：
-//   [1] JS 引擎：Uint8Array / atob / TextDecoder 是否可用（决定能否纯 JS 做 AES + base64）
-//   [2] req 字节：宿主 req() 取回二进制时是否逐字节保真（被 UTF-8 解码就会大量出现 U+FFFD）
-//   [3] data URI：列表与详情里各挂一张 data:image/png，肉眼能看见就说明宿主支持
-//   [4] 请求头：宿主是否把 content-length / content-type 透出给脚本
+// 点进首页「宿主诊断」分类即可看到以下结果。先看 [3a]/[3b] 两张 http 正对照：
+//   正对照出图 = 列表确实渲染 vod_pic；[3c] 以前仍是棋盘格 = 宿主不支持 data: URI。
+//   正对照也是棋盘格 = 这条通道压根不渲染封面，data: URI 的结论无效。
+// [2a] 是普通 req()（按 UTF-8 解码二进制，预期失真），[2b] 是 buffer:2 路径
+// （预期拿到 base64，字节保真）。封面方案只赌 [2b]。
 var HG_DIAG_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAACMCAIAAADN17N/AAACFElEQVR42u3cMQ0AIAxFwSphRgT+gwjEsHZh7FIuqYCXn5sbZ86iG2sXnWbNrwtDawba0JqBhkMz0HBoBloz0IbWDLShNQMNh2ag4dAMtGagDa0ZaENrBhoOzUDDoRlozUAbWjPQhtYMNByagdasGWjNQBtaM9CG1gw0HJqB1qwZaM1AG1oz0IbWDDQcmoHWrDmBNofmTs1Aawba0JqBhkMz0HBoBloz0IbWDLShNQMNh2ag4dAMtGagDa0ZaENrBhoOzUDDoRlozUAbWjPQhtYMNByagYZDM9CagTa0ZqANrRloODQDrVkz0JqBNrRmoA2tGWg4NAOtWXMGbQ7N/kMbWjPQcGgGGg7NQGsG2tCagTa0ZqDh0Aw0HJqB1gy0oTUDbWjNQMOhGWg4NAOtGWhDawba0JqBhkMz0Jo1A60ZaENrBtrQmoGGQzPQmjUDrRloQ2sG2tCagYZDM9CaNQOtuStoc2j2H9rQmoGGQzPQcGgGWjPQhtYMtKE1Aw2HZqDh0Ay0ZqANrRloQ2sGGg7NQMOhGWjNQBtaM9CG1gw0HJqB1qwZaM1AG1oz0IbWDDQcmoHWrBlozUAbWjPQhtYMNByagdasGWjNXUGbQ7P/0IbWDDQcmoGGQzPQmoE2tGagDa0ZaDg0Aw2HZqA1A21ozUAbWjPQhtYMNByagdasGWjNQBtaM9CG1gw0HJqBhkMz0Jq1Aq36i+YLvNwdaTZNviQAAAABJRU5ErkJggg==';
 var HG_DIAG_URL = 'https://pic.xafakw.cn/upload_01/upload/20261226/2026122621303652044.jpeg';
 var HG_DIAG_LEN = 200976;
 var HG_DIAG_HEAD = [79, 232, 151, 164, 94, 119, 215, 210];
-
-async function hgDiagRaw(url) {
-  var fn = hgHostFn();
-  if (!fn) return { err: '宿主未提供 req()' };
-  var opts = {
-    headers: { 'User-Agent': HG_UA, 'Accept': '*/*' },
-    method: 'GET',
-    timeout: HG_TIMEOUT
-  };
-  try {
-    var raw = await fn(url, opts);
-    if (raw && typeof raw === 'object') {
-      var headers = raw.headers;
-      var content = typeof raw.content === 'string' ? raw.content
-        : typeof raw.body === 'string' ? raw.body
-        : typeof raw.data === 'string' ? raw.data : '';
-      return {
-        code: raw.code,
-        headers: headers && typeof headers === 'object' ? headers : {},
-        content: content
-      };
-    }
-    return { code: 200, headers: {}, content: typeof raw === 'string' ? raw : '' };
-  } catch (e) {
-    return { err: String(e) };
-  }
-}
+var HG_DIAG_PICS = [{"id": "http-plc", "name": "[3a] http 正对照 placehold（出图=渲染正常）", "pic": "https://placehold.co/240x140/png"}, {"id": "http-dmy", "name": "[3b] http 正对照 dummyimage", "pic": "https://dummyimage.com/240x140/000/fff.png"}, {"id": "png-1", "name": "[3c] data URI PNG 1x1", "pic": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mO4o6EBAAMQAS0Qc/Z2AAAAAElFTkSuQmCC"}, {"id": "png-240", "name": "[3d] data URI PNG 240x140", "pic": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAACMCAIAAADN17N/AAABY0lEQVR42u3coQ3DMBCG0bvOUBx8QwRlko7WSYIzhEfIEKUGCapCTu8NYP3gk2XkHFXxjO39fejk/fzYbPOlV0AjgkbQIGgQNAgaQYOgQdAgaBA0ggZBg6BB0CBoBA2CBkGDoEHQCBoEDYIGQYOgETQIGgQN/8plPcLflTZ32eyGxpMDBA2CBkEjaBA0CBoEDYJG0CBoEDQIGgSNoEHQIGgQNAgaQYOgQdAgaBA0ggZBg6BB0DDJURX+rrS5y2Y3NJ4cIGgQNAgaQYOgQdAgaBA0ggZBg6BB0CBoBA2CBkGDoEHQCBoEDYIGQYOgETQIGgQNgoZJLusR/q60uctmNzSeHCBoEDQIGkGDoEHQIGgQNIIGQYOgQdAgaAQNggZBg6BB0AgaBA2CBkGDoBE0CBoEDYKGSY6q8HelzV02u6Hx5ABBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQIGgQNt37WpTrSQ8hYFAAAAABJRU5ErkJggg=="}, {"id": "jpg-240", "name": "[3e] data URI JPEG 240x140", "pic": "data:image/jpeg;base64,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"}, {"id": "proto-rel", "name": "[3f] 协议相对 //placehold", "pic": "//placehold.co/240x140/png"}];
+var HG_DIAG_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function hgDiagEngine() {
   var g = HG_GLOBAL;
@@ -600,59 +575,137 @@ function hgDiagHeaders(headers) {
   var out = [];
   for (var i = 0; i < keys.length; i++) {
     var v = headers[keys[i]];
-    if (v !== undefined && v !== null && String(v)) out.push(keys[i].toLowerCase() + '=' + hgText(v, 24));
+    if (v !== undefined && v !== null && String(v)) {
+      out.push(keys[i].toLowerCase() + '=' + hgText(v, 24));
+    }
   }
   return out.length ? out.join(' ') : '无相关键';
 }
 
+async function hgDiagRaw(url, withBuffer) {
+  var fn = hgHostFn();
+  if (!fn) return { err: '宿主未提供 req()' };
+  var opts = {
+    headers: { 'User-Agent': HG_UA, 'Accept': '*/*' },
+    method: 'GET',
+    timeout: HG_TIMEOUT
+  };
+  if (withBuffer) opts.buffer = 2;
+  try {
+    var raw = await fn(url, opts);
+    if (raw && typeof raw === 'object') {
+      var content = typeof raw.content === 'string' ? raw.content
+        : typeof raw.body === 'string' ? raw.body
+        : typeof raw.data === 'string' ? raw.data : '';
+      return {
+        code: raw.code,
+        headers: raw.headers && typeof raw.headers === 'object' ? raw.headers : {},
+        content: content
+      };
+    }
+    return { code: 200, headers: {}, content: typeof raw === 'string' ? raw : '' };
+  } catch (e) {
+    return { err: String(e) };
+  }
+}
+
+// 普通文本路径：长度对不上、出现 U+FFFD 就说明二进制被按 UTF-8 解码了。
+function hgDiagTextPlain(r) {
+  if (!r || !r.content) return '请求失败 ' + (r ? (r.err || ('code=' + r.code)) : '无响应');
+  var s = r.content;
+  var len = s.length;
+  var bad = 0;
+  var maxCode = 0;
+  var head = [];
+  for (var i = 0; i < len; i++) {
+    var c = s.charCodeAt(i);
+    if (c === 65533) bad++;
+    if (c > maxCode) maxCode = c;
+    if (i < 4) head.push(c);
+  }
+  return 'len=' + len + '/' + HG_DIAG_LEN + ' 首4=' + head.join(',')
+    + ' FFFD=' + bad + ' max=' + maxCode;
+}
+
+// base64 长度换算成字节数（减去尾部 padding），不解完整串，移动端无额外开销。
+function hgDiagB64Len(clean) {
+  var pad = 0;
+  if (clean.charAt(clean.length - 1) === '=') pad++;
+  if (clean.charAt(clean.length - 2) === '=') pad++;
+  return Math.floor(clean.length / 4) * 3 - pad;
+}
+
+// 只解码前 16 个 base64 字符（12 字节），够比对首 8 字节。
+function hgDiagB64Head(clean, n) {
+  var out = [];
+  var buf = 0;
+  var bits = 0;
+  var i = 0;
+  while (i < clean.length && out.length < n) {
+    var ch = clean.charAt(i++);
+    if (ch === '=') break;
+    var v = HG_DIAG_B64.indexOf(ch);
+    if (v < 0) break;
+    buf = (buf << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((buf >> bits) & 0xff);
+    }
+  }
+  return out;
+}
+
+// buffer:2 路径：宿主应返回 base64 字符串，这里换算长度并比对首 8 字节。
+function hgDiagTextBuffer(r) {
+  if (!r || !r.content) return '请求失败 ' + (r ? (r.err || ('code=' + r.code)) : '无响应');
+  var s = String(r.content);
+  var clean = s.replace(/\s+/g, '');
+  var ok = clean.length >= 8 && clean.length % 4 === 0;
+  for (var i = 0; ok && i < clean.length && i < 64; i++) {
+    var ch = clean.charAt(i);
+    if (HG_DIAG_B64.indexOf(ch) < 0 && ch !== '=') ok = false;
+  }
+  if (!ok) return '非base64 len=' + s.length + ' 头=' + s.slice(0, 12);
+  var n = hgDiagB64Len(clean);
+  var head8 = hgDiagB64Head(clean, 8);
+  var match = n === HG_DIAG_LEN;
+  for (var j = 0; match && j < HG_DIAG_HEAD.length; j++) {
+    if (head8[j] !== HG_DIAG_HEAD[j]) match = false;
+  }
+  return 'b64len=' + clean.length + ' 字节=' + n + '/' + HG_DIAG_LEN
+    + ' 首8=' + head8.join(',') + ' 保真=' + (match ? 'YES' : 'NO');
+}
+
 async function hgDiagProbe() {
   var rows = [];
-  var engine = hgDiagEngine();
+  var plain = await hgDiagRaw(HG_DIAG_URL, false);
+  var buffered = await hgDiagRaw(HG_DIAG_URL, true);
 
-  var r = await hgDiagRaw(HG_DIAG_URL);
-  var bytesText;
-  var headersText;
-  if (r && r.content) {
-    var s = r.content;
-    var len = s.length;
-    var bad = 0;
-    var maxCode = 0;
-    var head = [];
-    for (var i = 0; i < len; i++) {
-      var c = s.charCodeAt(i);
-      if (c === 65533) bad++;
-      if (c > maxCode) maxCode = c;
-      if (i < 8) head.push(c);
-    }
-    var exact = len === HG_DIAG_LEN;
-    if (exact) {
-      for (var j = 0; j < 8; j++) {
-        if (head[j] !== HG_DIAG_HEAD[j]) { exact = false; break; }
-      }
-    }
-    bytesText = 'len=' + len + '/' + HG_DIAG_LEN
-      + ' 首4=' + head.slice(0, 4).join(',')
-      + ' FFFD=' + bad + ' max=' + maxCode
-      + ' 保真=' + (exact ? 'YES' : 'NO');
-    headersText = hgDiagHeaders(r.headers);
-  } else {
-    bytesText = '请求失败 ' + (r ? (r.err || ('code=' + r.code)) : '无响应');
-    headersText = '不可用';
+  var engineText = hgDiagEngine();
+  var plainText = hgDiagTextPlain(plain);
+  var bufferText = hgDiagTextBuffer(buffered);
+  var headPlain = hgDiagHeaders(plain && plain.headers);
+  var headBuf = hgDiagHeaders(buffered && buffered.headers);
+
+  hgLog('diag engine ' + engineText);
+  hgLog('diag plain ' + plainText);
+  hgLog('diag buffer ' + bufferText);
+  hgLog('diag headers plain ' + headPlain + ' | buffer ' + headBuf);
+
+  rows.push({ vod_id: 'hgdiag_engine', vod_name: '[1] 引擎 ' + engineText, vod_remarks: 'JS 能力' });
+  rows.push({ vod_id: 'hgdiag_plain', vod_name: '[2a] 普通 ' + plainText, vod_remarks: 'req 文本' });
+  rows.push({ vod_id: 'hgdiag_buffer', vod_name: '[2b] buffer2 ' + bufferText, vod_remarks: 'req 字节' });
+  for (var k = 0; k < HG_DIAG_PICS.length; k++) {
+    rows.push({
+      vod_id: 'hgdiag_' + HG_DIAG_PICS[k].id,
+      vod_name: HG_DIAG_PICS[k].name,
+      vod_pic: HG_DIAG_PICS[k].pic,
+      vod_remarks: '出图=可用'
+    });
   }
-
-  hgLog('diag engine ' + engine);
-  hgLog('diag bytes ' + bytesText);
-  hgLog('diag headers ' + headersText);
-
-  rows.push({ vod_id: 'hgdiag_engine', vod_name: '[1] 引擎 ' + engine, vod_remarks: 'JS 能力' });
-  rows.push({ vod_id: 'hgdiag_bytes', vod_name: '[2] 字节 ' + bytesText, vod_remarks: 'req 保真' });
-  rows.push({
-    vod_id: 'hgdiag_image',
-    vod_name: '[3] 看见棋盘格 = 支持 data URI',
-    vod_pic: HG_DIAG_IMAGE,
-    vod_remarks: 'dataURI'
-  });
-  rows.push({ vod_id: 'hgdiag_headers', vod_name: '[4] 请求头 ' + headersText, vod_remarks: '响应头' });
+  rows.push({ vod_id: 'hgdiag_hdr', vod_name: '[4a] 普通头 ' + headPlain, vod_remarks: '响应头' });
+  rows.push({ vod_id: 'hgdiag_hdr_buf', vod_name: '[4b] buffer 头 ' + headBuf, vod_remarks: '响应头' });
   return rows;
 }
 

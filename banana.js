@@ -1,40 +1,27 @@
 export const meta = {
   id: 'banana.short',
   name: '香蕉短剧',
-  version: '0.1.1',
+  version: '0.1.2',
   protocol: 1,
   kind: 'source',
   description: '香蕉短剧公开接口内容源（首页推荐、免费专区、搜索、详情与播放）。',
   author: 'local',
   mature: true,
   linkDomains: [
-    'jn34.com',
-    'xjai9.com',
+    'lsj43.xyz',
+    'liaz.xyz',
     'xjai7.com',
+    'xjai9.com',
     '58bk.vip',
     'xch6.vip',
     'et01.vip',
     'be24.vip',
     '1sry.vip',
-    'mediacms.pyvtsq.cn',
-    'xj-media.pyvtsq.cn',
-    'pyvtsq.cn',
-    'zdgwmw.cn',
-    'zhidexr.com',
-    'frqfwn.cn',
-    'xonyok.cn',
-    'yfvopp.cn',
-    'wtayty.cn',
-    'oscoet.cn',
-    'hwinfa.cn',
-    'jormzz.cn',
-    'aavfna.cn',
-    'zsjrob.cn',
-    'nxvcvh.cn',
+    'xj8.ai',
   ],
 };
 
-const DEFAULT_ORIGIN = 'https://xjai9.com';
+const DEFAULT_ORIGIN = 'https://lsj43.xyz';
 const API_TIMEOUT_MS = 20000;
 const MAX_TITLE = 200;
 const MAX_DESC = 5000;
@@ -55,13 +42,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // 入口页 jn34.com 只列出线路；API 与内容均在各线路域名下。
 const ENDPOINTS = [
-  { id: 'xjai9', label: '线路一 xjai9.com', url: 'https://xjai9.com' },
-  { id: 'xjai7', label: '线路二 xjai7.com', url: 'https://xjai7.com' },
-  { id: 'bk58', label: '线路三 58bk.vip', url: 'https://58bk.vip' },
-  { id: 'xch6', label: '线路四 xch6.vip', url: 'https://xch6.vip' },
-  { id: 'et01', label: '线路五 et01.vip', url: 'https://et01.vip' },
-  { id: 'be24', label: '线路六 be24.vip', url: 'https://be24.vip' },
-  { id: '1sry', label: '线路七 1sry.vip', url: 'https://1sry.vip' },
+  { id: 'lsj43', label: '线路 1 lsj43.xyz', url: 'https://lsj43.xyz' },
+  { id: 'liaz', label: '线路 2 liaz.xyz', url: 'https://liaz.xyz' },
+  { id: 'xjai7', label: '线路 3 xjai7.com', url: 'https://xjai7.com' },
+  { id: 'xjai9', label: '历史线路 4 xjai9.com', url: 'https://xjai9.com' },
+  { id: '58bk', label: '历史线路 5 58bk.vip', url: 'https://58bk.vip' },
+  { id: 'xch6', label: '历史线路 6 xch6.vip', url: 'https://xch6.vip' },
+  { id: 'et01', label: '历史线路 7 et01.vip', url: 'https://et01.vip' },
+  { id: 'be24', label: '历史线路 8 be24.vip', url: 'https://be24.vip' },
+  { id: '1sry', label: '历史线路 9 1sry.vip', url: 'https://1sry.vip' },
 ];
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'

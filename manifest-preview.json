@@ -5,7 +5,7 @@
     {
       "id": "huangguo.short",
       "name": "黄果短剧",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "description": "黄果短剧公开接口内容源（首页、搜索、分类、详情、分集播放）",
       "url": "huangguo.js"
     },
@@ -19,7 +19,7 @@
     {
       "id": "banana.short",
       "name": "香蕉短剧",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "香蕉短剧公开接口内容源（首页推荐、免费专区、搜索、详情与分集播放）",
       "url": "banana.js"
     },

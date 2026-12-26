@@ -5,7 +5,7 @@
       "key": "huangguo",
       "name": "黄果短剧",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-preview.js?v=1.2.4",
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-win.js?v=1.2.2",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,

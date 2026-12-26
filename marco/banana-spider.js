@@ -9,14 +9,14 @@
  *   POST /api/guest-sessions {device_id}               匿名游客凭据（不涉及账号）
  *   POST /api/playback/sessions {episode_id}           取流（需 Bearer 游客凭据）
  *
- * 7 条线路域名互为镜像，站点会换域名：请求失败时依次换线路并记住可用线路。
+ * 9 条线路域名互为镜像（发布页 3 条在前 + 历史 6 条兜底），站点会换域名：请求失败时依次换线路并记住可用线路。
  * 付费分集只做标注（can_play=false → 标签带「付费」），取流时上游 403 如实上报，不做绕过。
  *
  * 宿主差异：Android req() 对象 body 会被编码成表单，因此 JSON 请求一律传字符串并自带
  * Content-Type。桌面端请用 banana-win.js。
  */
 
-var BN_VERSION = '1.0.0';
+var BN_VERSION = '1.0.1';
 var BN_TIMEOUT = 4000;
 var BN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -29,8 +29,10 @@ var BN_FREE_ITEMS = 40;
 var BN_LOCK = '该集需付费观看';
 
 var BN_HOSTS = [
-  'https://xjai9.com',
+  'https://lsj43.xyz',
+  'https://liaz.xyz',
   'https://xjai7.com',
+  'https://xjai9.com',
   'https://58bk.vip',
   'https://xch6.vip',
   'https://et01.vip',
@@ -84,7 +86,7 @@ function bnHostFn() {
   return fn;
 }
 
-// 7 条线路互为镜像：从当前线路开始逐个试，成功即记住该线路。
+// 9 条线路互为镜像：从当前线路开始逐个试，成功即记住该线路。
 function bnFetch(path, init) {
   var fn = bnHostFn();
   if (!fn) return { code: 0, body: '' };

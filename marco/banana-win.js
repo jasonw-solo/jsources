@@ -8,8 +8,9 @@
  * 付费分集只做标注（can_play=false → 标签带「付费」），取流时上游 403 如实上报，不做绕过。
  */
 
-var BW_VERSION = '1.2.1';
-// 桌面端单次调用预算 12s；接口实测 0.3–0.8s，但 7 条镜像线路经常只剩个别可用。
+var BW_VERSION = '1.2.2';
+// 桌面端单次调用预算 12s；接口实测 0.3–0.8s。发布页（https://jn34.com/ 的 home-config.js）
+// 给出 3 条线路，历史域名多数已失效，但站点会轮换域名、旧域名偶尔复活，因此保留作最后兜底。
 // 单请求放宽到 5s，改用「每批并发 3 路取先成功」，并用 BW_BUDGET 兜住整次调用。
 var BW_TIMEOUT = 5000;
 var BW_BUDGET = 10500;
@@ -28,8 +29,10 @@ var BW_LOCK = '该集需付费观看';
 var BW_MAX_DETAIL = 2;
 
 var BW_HOSTS = [
-  'https://xjai9.com',
+  'https://lsj43.xyz',
+  'https://liaz.xyz',
   'https://xjai7.com',
+  'https://xjai9.com',
   'https://58bk.vip',
   'https://xch6.vip',
   'https://et01.vip',

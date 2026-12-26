@@ -17,14 +17,51 @@
  *   客户端无法直出，因此不填 vod_pic，由客户端显示默认占位图。
  */
 
-var HG_VERSION = '1.0.1';
-// 与 plugins/huangguo 的 ENDPOINTS 一致的可达线路；rrnmegwguz 系列当前连不通，不放进探测链。
+var HG_VERSION = '1.0.2';
+// 发布页 https://huang-guo.pages.dev/ 的全量线路（19 子域 x 2 主域 + 2 条 CloudFront）。
+// 不保证每条都通，但域名会轮换；串行探测有预算消耗，因此单次最多试 HG_MAX_TRY 条，
+// 用户可用 ext.host 指定任意一条（排到首位）。
 var HG_HOSTS = [
-  'https://thu.tsfvpxodxtk.cc',
-  'https://pku.tsfvpxodxtk.cc',
+  'https://thu.urmzmurai.cc',
+  'https://pku.urmzmurai.cc',
+  'https://fdu.urmzmurai.cc',
+  'https://sjtu.urmzmurai.cc',
+  'https://zju.urmzmurai.cc',
+  'https://nju.urmzmurai.cc',
+  'https://xmu.urmzmurai.cc',
+  'https://sysu.urmzmurai.cc',
+  'https://whu.urmzmurai.cc',
+  'https://jlu.urmzmurai.cc',
+  'https://scu.urmzmurai.cc',
+  'https://ruc.urmzmurai.cc',
+  'https://bnu.urmzmurai.cc',
+  'https://nku.urmzmurai.cc',
+  'https://tju.urmzmurai.cc',
+  'https://sdu.urmzmurai.cc',
+  'https://hust.urmzmurai.cc',
+  'https://xjtu.urmzmurai.cc',
+  'https://hit.urmzmurai.cc',
+  'https://thu.neczdwfwj.cc',
+  'https://pku.neczdwfwj.cc',
+  'https://fdu.neczdwfwj.cc',
+  'https://sjtu.neczdwfwj.cc',
+  'https://zju.neczdwfwj.cc',
+  'https://nju.neczdwfwj.cc',
+  'https://xmu.neczdwfwj.cc',
+  'https://sysu.neczdwfwj.cc',
+  'https://whu.neczdwfwj.cc',
+  'https://jlu.neczdwfwj.cc',
+  'https://scu.neczdwfwj.cc',
+  'https://ruc.neczdwfwj.cc',
+  'https://bnu.neczdwfwj.cc',
+  'https://nku.neczdwfwj.cc',
+  'https://tju.neczdwfwj.cc',
+  'https://sdu.neczdwfwj.cc',
+  'https://hust.neczdwfwj.cc',
+  'https://xjtu.neczdwfwj.cc',
+  'https://hit.neczdwfwj.cc',
   'https://d2f1636icqru0f.cloudfront.net',
-  'https://d2prlw64zv3q3a.cloudfront.net',
-  'https://fdu.tsfvpxodxtk.cc'
+  'https://d2prlw64zv3q3a.cloudfront.net'
 ];
 var HG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -35,6 +72,8 @@ var HG_PAGE_SIZE = 20;
 var HG_CACHE_TTL = 300000;
 // 上次成功的线路优先，避免每次从第一条不可用线路开始等。
 var HG_HOST_HINT = '';
+// 单次调用最多串行试几条：提示线路 + 其余顺序，避免 40 条把宿主预算耗光。
+var HG_MAX_TRY = 5;
 
 var HG_MAIN = '黄果短剧';
 var HG_CACHE = {};
@@ -152,7 +191,8 @@ function hgApi(path, init) {
   for (i = 0; i < HG_HOSTS.length; i++) {
     if (!HG_HOST_HINT || HG_HOSTS[i] !== HG_HOST_HINT) order.push(HG_HOSTS[i]);
   }
-  for (i = 0; i < order.length; i++) {
+  var limit = order.length < HG_MAX_TRY ? order.length : HG_MAX_TRY;
+  for (i = 0; i < limit; i++) {
     var body = hgReq(order[i] + path, init);
     if (!body) continue;
     var obj = null;
@@ -377,7 +417,9 @@ function hgToString(value) {
 
 function hgUseHost(host) {
   if (typeof host === 'string' && /^https:\/\//i.test(host)) {
-    HG_HOSTS = [host.replace(/\/+$/, '')];
+    var base = host.replace(/\/+$/, '');
+    if (HG_HOSTS.indexOf(base) < 0) HG_HOSTS.unshift(base);
+    HG_HOST_HINT = base;
     HG_CATEGORIES = null;
     return true;
   }

@@ -7,19 +7,57 @@
  *   桌面端 req() 返回 Promise<{code, url, headers, content}>，同步写法拿到的是 Promise
  *   对象，取不到 content，首页/分类必然为空（界面显示「没有符合筛选条件的影片」）。
  *   桌面端宿主会 await 脚本方法的返回值（js_source_host.dart:990-997），因此这里全部用
- *   async/await，并对多条线路做并发探测（单次调用预算 12s，串行 5 条线路会超）。
+ *   async/await，并对多条线路做分批并发探测（单次调用预算 12s，串行 40 条必然超）。
  *
  * Android 端不要用这个文件：android bootstrap.js 的 req 是同步函数，await 无法推进。
  * Android 用 huangguo-spider.js（同步版）。
  */
 
-var HG_VERSION = '1.2.1';
+var HG_VERSION = '1.2.2';
+// 线路取自发布页 https://huang-guo.pages.dev/ 的 publish.js：19 个子域 x 2 个主域 + 2 条 CloudFront。
+// 发布页写明不保证每条都通，但域名会轮换，所以全部内置：默认从第 1 条起分批竞速，
+// 用户也可以用 ext.host 指定任意一条（指定的排到首位，其余保留兜底）。
 var HG_HOSTS = [
-  'https://thu.tsfvpxodxtk.cc',
-  'https://pku.tsfvpxodxtk.cc',
+  'https://thu.urmzmurai.cc',
+  'https://pku.urmzmurai.cc',
+  'https://fdu.urmzmurai.cc',
+  'https://sjtu.urmzmurai.cc',
+  'https://zju.urmzmurai.cc',
+  'https://nju.urmzmurai.cc',
+  'https://xmu.urmzmurai.cc',
+  'https://sysu.urmzmurai.cc',
+  'https://whu.urmzmurai.cc',
+  'https://jlu.urmzmurai.cc',
+  'https://scu.urmzmurai.cc',
+  'https://ruc.urmzmurai.cc',
+  'https://bnu.urmzmurai.cc',
+  'https://nku.urmzmurai.cc',
+  'https://tju.urmzmurai.cc',
+  'https://sdu.urmzmurai.cc',
+  'https://hust.urmzmurai.cc',
+  'https://xjtu.urmzmurai.cc',
+  'https://hit.urmzmurai.cc',
+  'https://thu.neczdwfwj.cc',
+  'https://pku.neczdwfwj.cc',
+  'https://fdu.neczdwfwj.cc',
+  'https://sjtu.neczdwfwj.cc',
+  'https://zju.neczdwfwj.cc',
+  'https://nju.neczdwfwj.cc',
+  'https://xmu.neczdwfwj.cc',
+  'https://sysu.neczdwfwj.cc',
+  'https://whu.neczdwfwj.cc',
+  'https://jlu.neczdwfwj.cc',
+  'https://scu.neczdwfwj.cc',
+  'https://ruc.neczdwfwj.cc',
+  'https://bnu.neczdwfwj.cc',
+  'https://nku.neczdwfwj.cc',
+  'https://tju.neczdwfwj.cc',
+  'https://sdu.neczdwfwj.cc',
+  'https://hust.neczdwfwj.cc',
+  'https://xjtu.neczdwfwj.cc',
+  'https://hit.neczdwfwj.cc',
   'https://d2f1636icqru0f.cloudfront.net',
-  'https://d2prlw64zv3q3a.cloudfront.net',
-  'https://fdu.tsfvpxodxtk.cc'
+  'https://d2prlw64zv3q3a.cloudfront.net'
 ];
 var HG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
   + ' (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -29,6 +67,7 @@ var HG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
 var HG_TIMEOUT = 5000;
 var HG_BUDGET = 10500;
 var HG_DEAD = 0;
+var HG_BATCH = 6;
 var HG_PAGE_SIZE = 20;
 var HG_CACHE_TTL = 300000;
 var HG_HOST_HINT = '';
@@ -171,41 +210,53 @@ async function hgJson(url, init) {
   }
 }
 
-// 并发探测所有线路（上次成功的排在首位），按顺序取第一个 status=1 的响应。
+// 上次成功的线路先单独试一次（常态只发一个请求），再按 HG_BATCH 路一批并发竞速；
+// 批间受 HG_BUDGET 约束，只有 status=1 的响应才算命中，避免把错误页当内容。
 async function hgApi(path, init) {
-  var order = [];
   var i;
-  for (i = 0; i < HG_HOSTS.length; i++) {
-    if (HG_HOST_HINT && HG_HOSTS[i] === HG_HOST_HINT) order.push(HG_HOSTS[i]);
+  if (HG_HOST_HINT) {
+    var warm = await hgJson(HG_HOST_HINT + path, init);
+    if (warm) {
+      if (Number(warm.status) === 1) return warm.data || {};
+      if (hgGone(warm)) return null;
+    }
   }
+  var order = [];
   for (i = 0; i < HG_HOSTS.length; i++) {
     if (!HG_HOST_HINT || HG_HOSTS[i] !== HG_HOST_HINT) order.push(HG_HOSTS[i]);
   }
-  var waiters = [];
-  for (i = 0; i < order.length; i++) {
-    waiters.push(hgJson(order[i] + path, init));
-  }
-  var results = null;
-  try {
-    results = await Promise.all(waiters);
-  } catch (e) {
-    results = null;
-  }
   var lastMsg = '';
-  if (results) {
+  for (var at = 0; at < order.length; at += HG_BATCH) {
+    if (!hgWait()) break;
+    var batch = [];
+    for (i = at; i < at + HG_BATCH && i < order.length; i++) {
+      batch.push({ host: order[i], p: hgJson(order[i] + path, init) });
+    }
+    var results = null;
+    try {
+      results = await Promise.all(batch.map(function (x) { return x.p; }));
+    } catch (e) {
+      results = null;
+    }
+    if (!results) continue;
     for (i = 0; i < results.length; i++) {
       var obj = results[i];
       if (!obj) continue;
       if (Number(obj.status) === 1) {
-        HG_HOST_HINT = order[i];
+        HG_HOST_HINT = batch[i].host;
         return obj.data || {};
       }
+      if (hgGone(obj)) return null;
       lastMsg = hgText(obj.msg, 60) || lastMsg;
-      if (/不存在|无效|不可播放|已下架|已下线/.test(lastMsg)) return null;
     }
   }
   if (lastMsg) hgLog('上游失败 ' + path.split('?')[0] + ' ' + lastMsg);
   return null;
+}
+
+// 上游明确说资源不存在/已下架时换线路也没用，直接结束。
+function hgGone(obj) {
+  return /不存在|无效|不可播放|已下架|已下线/.test(hgText(obj && obj.msg, 60));
 }
 
 function hgVod(row) {
@@ -398,7 +449,9 @@ function hgToString(value) {
 
 function hgUseHost(host) {
   if (typeof host === 'string' && /^https:\/\//i.test(host)) {
-    HG_HOSTS = [host.replace(/\/+$/, '')];
+    var base = host.replace(/\/+$/, '');
+    if (HG_HOSTS.indexOf(base) < 0) HG_HOSTS.unshift(base);
+    HG_HOST_HINT = base;
     HG_CATEGORIES = null;
     return true;
   }

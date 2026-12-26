@@ -14,9 +14,17 @@
  * 因此列表/详情一律不填 vod_pic，避免把坏地址交给渲染层。
  */
 
-var KK_VERSION = '1.0.0';
-var KK_ORIGIN = 'https://www.28hcrb.com';
-var KK_ENTRY = 'https://www.28hcrb.com/index.htm';
+var KK_VERSION = '1.0.1';
+var KK_ORIGIN = 'https://www.75trfy.com';
+// 导航页本身也会换域名，列两个永久入口；已确认站点作最后兜底。
+var KK_NAVS = [
+  'https://nnss88.com/',
+  'https://www.28hcrb.com/index.htm'
+];
+var KK_KNOWN = [
+  'https://www.75trfy.com',
+  'https://www.28hcrb.com'
+];
 var KK_TUPATH = 'https://ddd.aisheji8.com/data/';
 // 页面体积较大，单请求 4s：首页需要 config.js + home.htm 两次串行请求。
 var KK_TIMEOUT = 4000;
@@ -196,12 +204,18 @@ function kkJumpOrigins(html) {
   return out;
 }
 
-// 依次尝试：本次拿到的跳转页 → 发布页。谁给出真页面就切到谁。
+
+// 依次尝试：本次拿到的跳转页 → 各导航页解析出的域名 → 已确认站点。谁给出真页面就切到谁。
 function kkFollowJump(html, path) {
   var origins = kkJumpOrigins(html);
-  var fallback = kkJumpOrigins(kkFetch(KK_ENTRY).body);
-  for (var i = 0; i < fallback.length; i++) {
-    if (origins.indexOf(fallback[i]) === -1) origins.push(fallback[i]);
+  for (var n = 0; n < KK_NAVS.length; n++) {
+    var extra = kkJumpOrigins(kkFetch(KK_NAVS[n]).body);
+    for (var k = 0; k < extra.length; k++) {
+      if (origins.indexOf(extra[k]) === -1) origins.push(extra[k]);
+    }
+  }
+  for (var m = 0; m < KK_KNOWN.length; m++) {
+    if (origins.indexOf(KK_KNOWN[m]) === -1) origins.push(KK_KNOWN[m]);
   }
   for (var j = 0; j < origins.length; j++) {
     var origin = origins[j];
@@ -217,6 +231,7 @@ function kkFollowJump(html, path) {
   }
   return '';
 }
+
 
 // 统一入口：拿到跳转页就解析跳板域名再重试。
 function kkPage(path) {

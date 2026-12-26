@@ -6,10 +6,19 @@
  * 站点结构与选择器说明见 kkav-spider.js（Android 同步版）。
  */
 
-var KK_VERSION = '1.2.1';
-// 站点域名按天轮换：这里放当前有效域名，失效时再从发布页的 url2.push 里自愈。
-var KK_ORIGIN = 'https://www.84xpdf.com';
-var KK_ENTRY = 'https://www.28hcrb.com/index.htm';
+var KK_VERSION = '1.2.2';
+// 站点域名按天轮换：这里放当前有效域名，失效时再解析导航页的 url2.push 自愈。
+var KK_ORIGIN = 'https://www.75trfy.com';
+// 导航页本身也会换域名，单个入口挂掉就没有候选了，因此列两个永久入口。
+var KK_NAVS = [
+  'https://nnss88.com/',
+  'https://www.28hcrb.com/index.htm'
+];
+// 已确认可用的站点：导航页全不可达时逐个验证兜底。
+var KK_KNOWN = [
+  'https://www.75trfy.com',
+  'https://www.28hcrb.com'
+];
 var KK_TUPATH = 'https://ddd.aisheji8.com/data/';
 // 桌面端单次调用预算 12s；首页要 config.js + home.htm 两次串行，详情页还要 config.js。
 // 单请求 3s 对轮换域名太紧，放宽到 5s；KK_BUDGET 兜住整次调用。
@@ -313,13 +322,21 @@ function kkJumpOrigins(html) {
   return out;
 }
 
+// 依次尝试：本次拿到的跳转页 → 各导航页解析出的域名 → 已确认站点。谁给出真页面就切到谁。
 async function kkFollowJump(html, path) {
   var origins = kkJumpOrigins(html);
-  var fallback = kkJumpOrigins((await kkFetch(KK_ENTRY)).body);
-  for (var i = 0; i < fallback.length; i++) {
-    if (origins.indexOf(fallback[i]) === -1) origins.push(fallback[i]);
+  for (var n = 0; n < KK_NAVS.length; n++) {
+    if (!kkWait()) break;
+    var extra = kkJumpOrigins((await kkFetch(KK_NAVS[n])).body);
+    for (var k = 0; k < extra.length; k++) {
+      if (origins.indexOf(extra[k]) === -1) origins.push(extra[k]);
+    }
+  }
+  for (var m = 0; m < KK_KNOWN.length; m++) {
+    if (origins.indexOf(KK_KNOWN[m]) === -1) origins.push(KK_KNOWN[m]);
   }
   for (var j = 0; j < origins.length; j++) {
+    if (!kkWait()) break;
     var origin = origins[j];
     var body = (await kkFetch(origin + path)).body;
     if (body && !kkIsJumpPage(body)) {
@@ -333,6 +350,7 @@ async function kkFollowJump(html, path) {
   }
   return '';
 }
+
 
 async function kkPage(path) {
   var html = (await kkFetch(KK_ORIGIN + path)).body;

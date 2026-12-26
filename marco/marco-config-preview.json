@@ -5,7 +5,7 @@
       "key": "huangguo",
       "name": "黄果短剧",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-win.js?v=1.2.1",
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/huangguo-win.js?v=1.2.2",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
@@ -25,11 +25,11 @@
       "key": "kkav",
       "name": "KKAV",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/kkav-preview.js?v=1.2.2",
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/kkav-preview.js?v=1.2.3",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
-      "ext": "{\"host\":\"https://www.84xpdf.com\"}"
+      "ext": "{\"host\":\"https://www.75trfy.com\"}"
     },
     {
       "key": "bl911",
@@ -55,11 +55,11 @@
       "key": "banana",
       "name": "香蕉短剧",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/banana-win.js?v=1.2.1",
+      "api": "https://cdn.jsdelivr.net/gh/jasonw-solo/plugins@main/marco/banana-win.js?v=1.2.2",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
-      "ext": "{\"host\":\"https://xjai7.com\"}"
+      "ext": "{\"host\":\"https://lsj43.xyz\"}"
     },
     {
       "key": "banana2",
